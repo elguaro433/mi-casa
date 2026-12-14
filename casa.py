@@ -1,0 +1,199 @@
+# Mi Casa — el PC mira la red de casa y lo apunta en la nube familiar (familias/<id>/appdata/mi-casa).
+# La app del móvil (index.html, en GitHub Pages) lo enseña. Solo LEE los aparatos: no enciende ni apaga nada.
+#   pythonw casa.py        → siempre, cada 2 minutos (una sola copia a la vez)
+#   python casa.py una     → una vez, enseña lo que ve y lo sube
+#   python casa.py prueba  → una vez, enseña lo que ve y NO sube nada
+import concurrent.futures as cf, hashlib, ipaddress, json, os, re, socket, struct, subprocess, sys, time, urllib.parse, urllib.request
+
+AQUI = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, AQUI)
+import cast
+
+FAM_ARCHIVO = os.path.join(AQUI, '..', '..', 'Familia', '.clave_familiar_id')   # fuera del repositorio
+NUBE = 'https://firestore.googleapis.com/v1/projects/familia-diaz-gonzalez/databases/(default)/documents/familias/%s/appdata/mi-casa'
+REGISTRO = os.path.join(AQUI, 'casa.log')
+OUI = os.path.join(AQUI, 'fabricantes.json')   # prefijo MAC → fabricante (lista pública del IEEE, se baja sola)
+ARGS = sys.argv[1:]
+VER = 'una' in ARGS or 'prueba' in ARGS
+
+def log(t):
+    if VER: print(t)
+    try:
+        with open(REGISTRO, 'a', encoding='utf-8') as f: f.write(time.strftime('%d/%m %H:%M ') + t + '\n')
+    except OSError: pass
+
+# ── Nube (Firestore REST) ──
+def _val(v):
+    if v is None: return {'nullValue': None}
+    if isinstance(v, bool): return {'booleanValue': v}
+    if isinstance(v, int): return {'integerValue': str(v)}
+    if isinstance(v, float): return {'doubleValue': v}
+    if isinstance(v, dict): return {'mapValue': {'fields': {k: _val(x) for k, x in v.items()}}}
+    if isinstance(v, (list, tuple)): return {'arrayValue': {'values': [_val(x) for x in v]}}
+    return {'stringValue': str(v)}
+def nube(metodo='GET', cuerpo=None, mascaras=()):
+    fam = open(FAM_ARCHIVO, encoding='utf-8').read().strip()
+    q = '&'.join('updateMask.fieldPaths=' + urllib.parse.quote(m) for m in mascaras)
+    req = urllib.request.Request(NUBE % fam + ('?' + q if q else ''), data=json.dumps(cuerpo).encode() if cuerpo is not None else None,
+                                 method=metodo, headers={'Content-Type': 'application/json'})
+    with urllib.request.urlopen(req, timeout=20) as r: return json.load(r)
+
+# ── Fabricantes ──
+def fabricantes():
+    try: return json.load(open(OUI, encoding='utf-8'))
+    except (OSError, ValueError): pass
+    import csv, io
+    try:
+        txt = urllib.request.urlopen(urllib.request.Request('https://standards-oui.ieee.org/oui/oui.csv', headers={'User-Agent': 'Mozilla/5.0 (casa)'}), timeout=120).read().decode('utf-8', 'ignore')
+        d = {r['Assignment']: r['Organization Name'] for r in csv.DictReader(io.StringIO(txt))}
+        json.dump(d, open(OUI, 'w', encoding='utf-8')); return d
+    except Exception as ex: log('Sin lista de fabricantes: %r' % ex); return {}
+
+# ── Red ──
+def mi_red():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        for destino in ('192.168.1.1', '8.8.8.8'):   # la IP del wifi (no la de una VPN)
+            s.connect((destino, 80)); ip = s.getsockname()[0]
+            if ipaddress.ip_address(ip).is_private and not ip.startswith('10.'): break
+    finally: s.close()
+    for linea in subprocess.run(['ipconfig'], capture_output=True, text=True, encoding='cp850', errors='ignore').stdout.splitlines():
+        m = re.search(r'IPv4.*?:\s*(192\.168\.\d+\.\d+)', linea)
+        if m: ip = m.group(1); break
+    return ipaddress.ip_network(ip + '/24', strict=False), ip
+
+def tabla_arp(red):
+    def ping(ip): subprocess.run(['ping', '-n', '1', '-w', '400', str(ip)], capture_output=True, creationflags=0x08000000)
+    with cf.ThreadPoolExecutor(64) as ex: list(ex.map(ping, red.hosts()))
+    salida = subprocess.run(['arp', '-a'], capture_output=True, text=True, encoding='cp850', errors='ignore', creationflags=0x08000000).stdout
+    return {ip: mac.upper().replace('-', ':') for ip, mac in re.findall(r'(\d+\.\d+\.\d+\.\d+)\s+([0-9a-f-]{17})\s+din', salida, re.I)
+            if ipaddress.ip_address(ip) in red}
+
+PUERTOS = [80, 631, 6668, 8008, 8009, 4070, 18088, 9100]
+def abiertos(ip):
+    r = []
+    for p in PUERTOS:
+        try:
+            with socket.create_connection((ip, p), 0.5): r.append(p)
+        except OSError: pass
+    return r
+
+def nombre_red(ip):
+    try: return socket.gethostbyaddr(ip)[0].split('.')[0]
+    except OSError: return ''
+
+def clasificar(ip, mac, fab, host, pts, router):
+    """(tipo, icono, nombre sugerido)"""
+    f, h = fab.lower(), host.lower()
+    if ip == router: return 'red', '📶', 'Router wifi'
+    if 18088 in pts: return '3d', '🧊', 'Impresora 3D Anycubic'
+    if 'cuco-plug' in h or 'plug' in h: return 'enchufe', '🔌', 'Enchufe Xiaomi'
+    if 'camera' in h or 'chuangmi' in h or 'imilab' in f: return 'camara', '📷', 'Cámara Xiaomi'
+    if 'ezviz' in f: return 'camara', '📷', 'Cámara Ezviz'
+    if 'hp inc' in f or 'hewlett' in f or (631 in pts and 9100 in pts): return 'impresora', '🖨️', 'Impresora HP'
+    if 8009 in pts and 'google' in f: return 'tele', '📺', 'Chromecast'
+    if 8009 in pts: return 'tele', '📺', 'Tele'
+    if 'amazon' in f: return 'altavoz', '🗣️', 'Alexa'
+    if 6668 in pts: return 'enchufe', '💡', 'Aparato Tuya (enchufe o luz)'
+    if 'espressif' in f: return 'inteligente', '💡', 'Aparato inteligente'
+    if 'nintendo' in f: return 'consola', '🎮', 'Nintendo Switch'
+    if 'xiaomi' in f and 80 in pts: return 'red', '📶', 'Repetidor wifi Xiaomi'
+    if int(mac.split(':')[0], 16) & 2: return 'movil', '📱', 'Móvil, tablet u ordenador'
+    if 'xiaomi' in f: return 'inteligente', '💡', 'Aparato Xiaomi'
+    return 'otro', '❔', fab.split(',')[0][:30] or 'Aparato desconocido'
+
+# ── Impresora de papel (IPP): estado y tóner ──
+def ipp(ip):
+    def at(tag, n, v): n, v = n.encode(), v.encode(); return bytes([tag]) + struct.pack('!H', len(n)) + n + struct.pack('!H', len(v)) + v
+    cuerpo = b'\x01\x01' + struct.pack('!HI', 0x000B, 1) + b'\x01' + at(0x47, 'attributes-charset', 'utf-8') + at(0x48, 'attributes-natural-language', 'es') + at(0x45, 'printer-uri', 'ipp://%s/ipp/print' % ip) + b'\x03'
+    r = urllib.request.urlopen(urllib.request.Request('http://%s:631/ipp/print' % ip, data=cuerpo, headers={'Content-Type': 'application/ipp'}), timeout=8).read()
+    i, out, ult = 8, {}, None
+    while i < len(r):
+        t = r[i]; i += 1
+        if t < 0x10:
+            if t == 3: break
+            continue
+        nl = struct.unpack('!H', r[i:i + 2])[0]; i += 2; n = r[i:i + nl].decode('utf-8', 'ignore'); i += nl
+        vl = struct.unpack('!H', r[i:i + 2])[0]; i += 2; v = r[i:i + vl]; i += vl
+        if n: ult = n
+        out.setdefault(ult, []).append(struct.unpack('!i', v)[0] if t in (0x21, 0x23) and vl == 4 else v.decode('utf-8', 'ignore'))
+    COL = {'black': 'Negro', 'cyan': 'Cian', 'magenta': 'Magenta', 'yellow': 'Amarillo'}
+    toner = [{'color': COL.get(n.split()[0], n), 'hex': c, 'nivel': l} for n, l, c in zip(out.get('marker-names', []), out.get('marker-levels', []), out.get('marker-colors', []))]
+    est = {3: 'lista', 4: 'imprimiendo', 5: 'parada'}.get((out.get('printer-state') or [0])[0], '')
+    avisos = [a for a in out.get('printer-state-reasons', []) if a and a != 'none']
+    return {'modelo': (out.get('printer-make-and-model') or [''])[0], 'estado': est, 'toner': toner, 'avisos': avisos}
+
+# ── Una vuelta ──
+def mac_id(mac): return hashlib.sha1(mac.encode()).hexdigest()[:10]
+
+def vuelta(previos):
+    t0 = time.time()
+    red, yo = mi_red(); router = str(next(red.hosts()))
+    fab = fabricantes(); arp = tabla_arp(red)
+    arp.pop(yo, None)
+    with cf.ThreadPoolExecutor(32) as ex:
+        pts = dict(zip(arp, ex.map(abiertos, arp)))
+        hosts = dict(zip(arp, ex.map(nombre_red, arp)))
+    ahora = time.strftime('%Y-%m-%dT%H:%M:%S')
+    aparatos = {}
+    for ip, mac in arp.items():
+        f = fab.get(mac.replace(':', '')[:6], '')
+        tipo, ico, nombre = clasificar(ip, mac, f, hosts[ip], pts[ip], router)
+        a = {'ip': ip, 'tipo': tipo, 'icono': ico, 'sugerido': nombre, 'fabricante': f[:40], 'red': hosts[ip], 'encendido': True, 'visto': ahora}
+        if tipo == 'tele':
+            st = cast.estado(ip)
+            if st is not None: a['tele'] = st
+            try:   # el nombre que tiene puesto en Google Home («Dormitorio principal»…)
+                n = json.load(urllib.request.urlopen('http://%s:8008/setup/eureka_info?params=name' % ip, timeout=3)).get('name')
+                if n: a['sugerido'] = ('Chromecast · ' if 'google' in f.lower() else 'Tele · ') + n
+            except Exception: pass
+        if tipo == 'impresora':
+            try: a['papel'] = ipp(ip)
+            except Exception as ex: log('HP sin respuesta: %r' % ex)
+        aparatos[mac_id(mac)] = a
+    # Los que no se ven ahora siguen en la lista como apagados (la red «olvida» a los que duermen)
+    for k, a in (previos or {}).items():
+        if k not in aparatos and isinstance(a, dict):
+            aparatos[k] = dict(a, encendido=False)
+            for x in ('tele', 'papel'): aparatos[k].pop(x, None)
+    # Internet
+    t = time.time()
+    try: socket.create_connection(('8.8.8.8', 53), 3).close(); internet = round((time.time() - t) * 1000)
+    except OSError: internet = -1
+    return {'aparatos': aparatos, 'pc': {'visto': ahora, 'internetMs': internet, 'tarda': round(time.time() - t0)}}
+
+def subir(d):
+    nube('PATCH', {'fields': {'aparatos': _val(d['aparatos']), 'pc': _val(d['pc'])}}, ('aparatos', 'pc'))
+
+def leer_previos():
+    try:
+        f = nube().get('fields', {}).get('aparatos', {})
+        def py(v):
+            if 'mapValue' in v: return {k: py(x) for k, x in v['mapValue'].get('fields', {}).items()}
+            if 'arrayValue' in v: return [py(x) for x in v['arrayValue'].get('values', [])]
+            for k in ('stringValue', 'booleanValue', 'doubleValue'):
+                if k in v: return v[k]
+            if 'integerValue' in v: return int(v['integerValue'])
+            return None
+        return py(f) if f else {}
+    except Exception: return {}
+
+if __name__ == '__main__':
+    if VER:
+        d = vuelta(leer_previos())
+        for k, a in sorted(d['aparatos'].items(), key=lambda x: (not x[1]['encendido'], x[1]['tipo'])):
+            print(('🟢' if a['encendido'] else '⚫'), a['icono'], a['sugerido'].ljust(30), a['ip'].ljust(15), json.dumps({x: a[x] for x in ('tele', 'papel') if x in a}, ensure_ascii=False))
+        print('PC:', d['pc'])
+        if 'una' in ARGS: subir(d); print('Subido a la nube ✓')
+        sys.exit(0)
+    import ctypes
+    k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    _m = k32.CreateMutexW(None, False, 'MiCasa_vigilante')
+    if ctypes.get_last_error() == 183: sys.exit(0)
+    log('Mi Casa en marcha')
+    previos = leer_previos()
+    while True:
+        try:
+            d = vuelta(previos); subir(d); previos = d['aparatos']
+        except Exception as ex: log('Error: %r' % ex)
+        time.sleep(120)

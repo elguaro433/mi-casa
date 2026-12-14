@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mi Casa</title>
+<meta name="theme-color" content="#1e4d3a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Mi Casa">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
+<style>
+  :root {
+    --bg: #f2f5f3; --card: #fff; --text: #1b2620; --muted: #64736a; --line: #dfe6e1;
+    --brand: #1e6b4c; --brand-soft: #e1f1e8; --acc: #b86b00; --bad: #b3261e; --bad-soft: #fde7e5; --ok: #1f7a46;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #111714; --card: #1a221e; --text: #e8efe9; --muted: #9aaba1; --line: #2b3630;
+      --brand: #6fd3a2; --brand-soft: #1d3329; --acc: #ffb74d; --bad: #ff8a80; --bad-soft: #3d1d1b; --ok: #79d39f; }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  header { background: linear-gradient(160deg, #1e4d3a, #163a2c); color: #fff; padding: calc(env(safe-area-inset-top) + 14px) 18px 16px; }
+  header h1 { margin: 0; font-size: 26px; }
+  header .sub { opacity: .85; font-size: 14px; margin-top: 2px; }
+  main { padding: 14px 14px calc(env(safe-area-inset-bottom) + 30px); max-width: 640px; margin: 0 auto; }
+  h2 { font-size: 18px; margin: 22px 4px 10px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; margin-bottom: 12px; }
+  .muted { color: var(--muted); font-size: 14px; }
+  .chips { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .chip { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; }
+  .chip b { display: block; font-size: 20px; }
+  .chip span { font-size: 13px; color: var(--muted); }
+  .fila { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-top: 1px solid var(--line); cursor: pointer; }
+  .fila:first-child { border-top: 0; }
+  .fila .ico { font-size: 24px; width: 32px; text-align: center; flex: none; }
+  .fila .txt { flex: 1; min-width: 0; }
+  .fila .txt b { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .punto { width: 11px; height: 11px; border-radius: 50%; flex: none; background: var(--ok); }
+  .punto.off { background: var(--line); border: 2px solid var(--muted); }
+  .apagado { opacity: .55; }
+  .barra { height: 9px; border-radius: 99px; background: var(--line); overflow: hidden; margin-top: 4px; }
+  .barra i { display: block; height: 100%; }
+  .toner { display: grid; grid-template-columns: 80px 1fr 44px; align-items: center; gap: 10px; margin: 7px 0; font-size: 14px; }
+  .aviso { border-color: var(--acc); }
+  .aviso.malo { border-color: var(--bad); background: var(--bad-soft); }
+  .btn { display: inline-block; background: var(--brand); color: #fff; border: 0; border-radius: 12px; padding: 12px 16px; font: inherit; font-weight: 600; text-decoration: none; text-align: center; cursor: pointer; }
+  .btn.sec { background: var(--brand-soft); color: var(--brand); }
+  .btn.ancho { display: block; width: 100%; margin-top: 10px; }
+  .velo { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: flex-end; justify-content: center; z-index: 10; }
+  .hoja { background: var(--card); width: 100%; max-width: 520px; border-radius: 18px 18px 0 0; padding: 18px 18px calc(env(safe-area-inset-bottom) + 18px); }
+  .hoja h3 { margin: 0 0 10px; }
+  input, select { width: 100%; font: inherit; font-size: 17px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--text); margin: 4px 0 10px; }
+  label { font-size: 14px; color: var(--muted); }
+  details summary { cursor: pointer; font-weight: 600; }
+  .grupo-n { font-size: 13px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; margin: 4px 0 2px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🏠 Mi Casa</h1>
+  <div class="sub" id="estado">conectando…</div>
+</header>
+<main id="app"><p class="muted">Cargando…</p></main>
+
+<script>
+// Mi Casa — lee familias/<id>/appdata/mi-casa (lo escribe casa.py en el PC cada 2 min)
+// y familias/<id>/appdata/impresora-3d (la app de la impresora). Clave familiar: la misma del calendario.
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const APP_VERSION = '1.0';
+let C = { aparatos: {}, pc: null, nombres: {} }, I3D = null;
+try { C = JSON.parse(localStorage.getItem('micasa_copia')) || C; } catch (e) {}
+
+const hace = iso => {
+  if (!iso) return '';
+  const m = Math.round((Date.now() - new Date(iso)) / 60e3);
+  if (m < 1) return 'ahora'; if (m < 60) return 'hace ' + m + ' min';
+  const h = Math.round(m / 60); if (h < 24) return 'hace ' + h + ' h';
+  return 'hace ' + Math.round(h / 24) + ' días';
+};
+const hora = iso => new Date(iso).toLocaleString('es-ES', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+const nombreDe = (id, a) => (C.nombres[id] && C.nombres[id].nombre) || a.sugerido;
+const salaDe = id => (C.nombres[id] && C.nombres[id].sala) || '';
+const oculto = id => C.nombres[id] && C.nombres[id].oculto;
+
+const GRUPOS = [
+  ['camara', '📷 Cámaras'], ['enchufe', '🔌 Enchufes y luces'], ['inteligente', '💡 Otros aparatos inteligentes'], ['tele', '📺 Teles'],
+  ['altavoz', '🗣️ Altavoces Alexa'], ['impresora', '🖨️ Impresoras'], ['3d', '🧊 Impresora 3D'], ['consola', '🎮 Consolas'],
+  ['red', '📶 Wifi'], ['otro', '❔ Otros']
+];
+
+function pintar() {
+  const A = C.aparatos || {}, ids = Object.keys(A).filter(id => !oculto(id));
+  const pc = C.pc, edadPc = pc ? (Date.now() - new Date(pc.visto)) / 60e3 : 1e9, pcVivo = edadPc < 8;
+  $('#estado').textContent = !pc ? 'esperando al PC…' : pcVivo ? 'actualizado ' + hace(pc.visto) : '💤 PC apagado · datos de ' + hora(pc.visto);
+  const enc = ids.filter(id => A[id].encendido), moviles = enc.filter(id => A[id].tipo === 'movil');
+
+  // Avisos
+  const av = [];
+  if (pc && pcVivo && pc.internetMs < 0) av.push(['malo', '🌐 <b>Sin internet</b> en casa ahora mismo.']);
+  ids.filter(id => A[id].tipo === 'camara' && !A[id].encendido).forEach(id => av.push(['malo', `📷 <b>${esc(nombreDe(id, A[id]))}</b> está desconectada (${hace(A[id].visto)}).`]));
+  ids.forEach(id => ((A[id].papel || {}).toner || []).filter(t => t.nivel >= 0 && t.nivel <= 20).forEach(t => av.push(['', `🖨️ Queda poco tóner <b>${esc(t.color.toLowerCase())}</b> (${t.nivel} %) en ${esc(nombreDe(id, A[id]))}.`])));
+  ids.forEach(id => ((A[id].papel || {}).avisos || []).forEach(x => av.push(['', `🖨️ ${esc(nombreDe(id, A[id]))}: ${esc(x.replace(/-(report|warning|error)$/, '').replace(/-/g, ' '))}`])));
+
+  let h = '';
+  if (!pc) h += `<div class="card aviso"><b>Esperando al PC</b><p class="muted" style="margin:4px 0 0">El ordenador de casa es el que mira los aparatos. Cuando esté encendido, aparecerá todo aquí en un par de minutos.</p></div>`;
+  else if (!pcVivo) h += `<div class="card aviso"><b>💤 El PC está apagado</b><p class="muted" style="margin:4px 0 0">Ves cómo estaba todo ${hace(pc.visto)}. Al encender el PC se pone al día solo.</p></div>`;
+  av.forEach(([c, t]) => h += `<div class="card aviso ${c}">${t}</div>`);
+
+  h += `<div class="chips">
+    <div class="chip"><span>Internet</span><b>${!pc ? '—' : pc.internetMs < 0 ? '❌' : '✅'}</b><span>${pc && pc.internetMs >= 0 ? pc.internetMs + ' ms' : ''}</span></div>
+    <div class="chip"><span>Encendidos</span><b>${enc.length - moviles.length}</b><span>aparatos</span></div>
+    <div class="chip"><span>Móviles</span><b>${moviles.length}</b><span>conectados</span></div></div>`;
+
+  // Impresora 3D (de su propia app)
+  const V = I3D && I3D.envivo, imp3 = ids.find(id => A[id].tipo === '3d');
+  const pend = I3D ? Object.values(I3D.impresiones || {}).filter(p => !p.ok).length : 0;
+  if (imp3 || I3D) {
+    let t3 = A[imp3] && A[imp3].encendido ? '🟢 Encendida' : '⚫ Apagada';
+    if (V && V.trabajo && (Date.now() - new Date(V.visto)) < 5 * 60e3) t3 = `🖨️ Imprimiendo ${esc(V.trabajo.nombre)} · <b>${V.trabajo.progreso}%</b>`;
+    h += `<h2>🧊 Impresora 3D</h2><div class="card"><div>${t3}</div>${pend ? `<p class="muted" style="margin:6px 0 0">${pend} impresión${pend > 1 ? 'es' : ''} esperando ✅ o ❌</p>` : ''}
+      <a class="btn sec ancho" href="https://elguaro433.github.io/impresora-3d/">Abrir la app de la impresora 3D ›</a></div>`;
+  }
+
+  // Impresora de papel
+  ids.filter(id => A[id].papel).forEach(id => {
+    const P = A[id].papel;
+    h += `<h2>🖨️ ${esc(nombreDe(id, A[id]))}</h2><div class="card${A[id].encendido ? '' : ' apagado'}"><div class="muted" style="margin-bottom:6px">${esc(P.modelo)} · ${A[id].encendido ? esc(P.estado || 'encendida') : 'apagada'}</div>
+      ${(P.toner || []).map(t => `<div class="toner"><span>${esc(t.color)}</span><div class="barra"><i style="width:${Math.max(0, t.nivel)}%;background:${t.hex === '#000000' ? 'var(--text)' : esc(t.hex)}"></i></div><b>${t.nivel >= 0 ? t.nivel + '%' : '?'}</b></div>`).join('')}</div>`;
+  });
+
+  // Teles
+  const teles = ids.filter(id => A[id].tipo === 'tele');
+  if (teles.length) {
+    h += `<h2>📺 Teles</h2><div class="card">` + teles.map(id => {
+      const a = A[id], T = a.tele;
+      const que = !a.encendido ? 'apagada' : !T ? 'encendida' : T.app ? `▶️ <b>${esc(T.app)}</b>${T.texto && T.texto !== T.app ? ' · ' + esc(T.texto) : ''}` : 'sin ver nada';
+      const vol = a.encendido && T ? ` · 🔊 ${T.silencio ? 'silencio' : T.volumen + '%'}` : '';
+      return fila(id, a, que + vol);
+    }).join('') + `</div>`;
+  }
+
+  // Resto por grupos
+  GRUPOS.filter(([g]) => !['tele', '3d', 'impresora'].includes(g)).forEach(([g, tit]) => {
+    const lista = ids.filter(id => A[id].tipo === g).sort((x, y) => (A[y].encendido - A[x].encendido) || nombreDe(x, A[x]).localeCompare(nombreDe(y, A[y])));
+    if (!lista.length) return;
+    h += `<h2>${tit}</h2><div class="card">` + lista.map(id => fila(id, A[id], A[id].encendido ? 'conectado' : 'desconectado · ' + hace(A[id].visto))).join('') + `</div>`;
+  });
+  const mov = ids.filter(id => A[id].tipo === 'movil');
+  if (mov.length) h += `<h2>📱 Móviles, tablets y ordenadores</h2><div class="card"><details><summary>${moviles.length} conectados ahora</summary>` + mov.map(id => fila(id, A[id], A[id].encendido ? 'conectado' : hace(A[id].visto))).join('') + `</details></div>`;
+
+  const ocultos = Object.keys(A).filter(oculto);
+  h += `<div class="card" style="margin-top:22px"><details><summary>ℹ️ Cómo funciona</summary><p class="muted">El ordenador de casa mira el wifi cada 2 minutos y lo apunta aquí. Toca cualquier aparato para ponerle nombre y sala.</p>
+    <p class="muted">Ahora la app <b>mira</b>: qué está encendido, el tóner de la HP, qué se ve en las teles y la impresora 3D. Para <b>encender y apagar</b> enchufes o ver las cámaras hace falta conectar tu cuenta de Xiaomi, Tuya o Ezviz (lo haces tú, una vez).</p>
+    ${ocultos.length ? `<p class="muted">${ocultos.length} aparato(s) ocultos. <a href="#" onclick="mostrarOcultos();return false">Volver a mostrarlos</a></p>` : ''}
+    <p class="muted">Versión ${APP_VERSION} · <a href="#" onclick="cambiarClave();return false">cambiar clave</a></p></details></div>`;
+  $('#app').innerHTML = h;
+}
+
+function fila(id, a, sub) {
+  const sala = salaDe(id);
+  return `<div class="fila${a.encendido ? '' : ' apagado'}" onclick="editar('${id}')"><span class="ico">${a.icono}</span>
+    <div class="txt"><b>${esc(nombreDe(id, a))}</b><span class="muted">${sala ? esc(sala) + ' · ' : ''}${sub}</span></div><span class="punto${a.encendido ? '' : ' off'}"></span></div>`;
+}
+
+function editar(id) {
+  const a = C.aparatos[id], n = C.nombres[id] || {};
+  const v = document.createElement('div'); v.className = 'velo';
+  v.innerHTML = `<form class="hoja"><h3>${a.icono} ${esc(nombreDe(id, a))}</h3>
+    <label>Nombre</label><input name="nombre" value="${esc(n.nombre || '')}" placeholder="${esc(a.sugerido)}">
+    <label>Sala</label><input name="sala" value="${esc(n.sala || '')}" placeholder="Salón, cocina, dormitorio…" list="salas">
+    <datalist id="salas">${['Salón', 'Cocina', 'Dormitorio principal', 'Habitación niños', 'Baño', 'Entrada', 'Despacho', 'Terraza', 'Garaje'].map(s => `<option value="${s}">`).join('')}</datalist>
+    <p class="muted" style="margin:0 0 10px">${esc(a.sugerido)} · ${esc(a.fabricante || '')} · ${esc(a.ip)}${a.encendido ? '' : ' · visto ' + hace(a.visto)}</p>
+    <button class="btn ancho">Guardar</button>
+    <button type="button" class="btn sec ancho" data-o>🙈 Ocultar este aparato</button>
+    <button type="button" class="btn sec ancho" data-c>Cerrar</button></form>`;
+  document.body.appendChild(v);
+  const f = v.querySelector('form');
+  v.onclick = e => { if (e.target === v) v.remove(); };
+  f.querySelector('[data-c]').onclick = () => v.remove();
+  f.querySelector('[data-o]').onclick = () => { guardarNombre(id, Object.assign({}, n, { oculto: true })); v.remove(); };
+  f.onsubmit = e => { e.preventDefault(); guardarNombre(id, { nombre: f.nombre.value.trim(), sala: f.sala.value.trim() }); v.remove(); };
+}
+function guardarNombre(id, o) {
+  C.nombres = Object.assign({}, C.nombres, { [id]: o }); copia(); pintar();
+  if (db && FAM) docRef().set({ nombres: { [id]: o } }, { merge: true }).catch(err => alert('No se pudo guardar: ' + err.message));
+}
+function mostrarOcultos() { Object.keys(C.nombres).filter(oculto).forEach(id => guardarNombre(id, Object.assign({}, C.nombres[id], { oculto: false }))); }
+const copia = () => { try { localStorage.setItem('micasa_copia', JSON.stringify(C)); } catch (e) {} };
+
+// ══ Nube: la misma clave familiar que el calendario y la app de la impresora ══
+const FAM_LS = 'familiadiaz_fam';
+let FAM = null, db = null;
+try { FAM = localStorage.getItem(FAM_LS); } catch (e) {}
+const famDoc = (id, doc) => 'familias/' + id + '/appdata/' + doc;
+try {
+  firebase.initializeApp({ apiKey: "AIzaSyCi0cdF5VqJjcsHibnLg6kvPGVN-f2b_DY", authDomain: "familia-diaz-gonzalez.firebaseapp.com", projectId: "familia-diaz-gonzalez",
+    storageBucket: "familia-diaz-gonzalez.firebasestorage.app", messagingSenderId: "627582265304", appId: "1:627582265304:web:3b5fae7e4b7919619734ad" });
+  db = firebase.firestore(); db.enablePersistence({ synchronizeTabs: true }).catch(() => {});
+} catch (e) { console.warn('Firebase no disponible:', e); }
+const docRef = () => db.doc(famDoc(FAM, 'mi-casa'));
+
+async function famDerivar(clave) {
+  const t = clave.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ');
+  const enc = new TextEncoder();
+  const k = await crypto.subtle.importKey('raw', enc.encode(t), 'PBKDF2', false, ['deriveBits']);
+  const b = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode('familia-diaz-gonzalez'), iterations: 210000 }, k, 256);
+  return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+}
+const comprobar = id => db.doc(famDoc(id, 'calendario-eventos')).get({ source: 'server' }).then(d => d.exists);
+function famPedir() {
+  return new Promise(resolve => {
+    const v = document.createElement('div'); v.className = 'velo'; v.style.alignItems = 'center';
+    v.innerHTML = `<form class="hoja" style="border-radius:16px;max-width:360px;margin:16px"><h3>🔒 Clave familiar</h3>
+      <p class="muted" style="margin:0">Escríbela una sola vez en este móvil. Es la misma del calendario.</p>
+      <input type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Clave familiar" style="margin-top:12px">
+      <div class="muted" data-e style="min-height:20px;margin:6px 0"></div><button class="btn ancho">Entrar</button></form>`;
+    document.body.appendChild(v);
+    const f = v.querySelector('form'), inp = f.querySelector('input'), err = f.querySelector('[data-e]'), btn = f.querySelector('button');
+    f.onsubmit = async e => {
+      e.preventDefault(); if (!inp.value.trim()) return;
+      btn.disabled = true; err.style.color = ''; err.textContent = 'Comprobando…';
+      try {
+        const id = await famDerivar(inp.value);
+        if (await comprobar(id)) { try { localStorage.setItem(FAM_LS, id); } catch (e2) {} FAM = id; v.remove(); resolve(id); return; }
+        err.style.color = 'var(--bad)'; err.textContent = 'Clave incorrecta';
+      } catch (e3) { err.style.color = 'var(--bad)'; err.textContent = 'Sin conexión. Prueba otra vez.'; }
+      btn.disabled = false;
+    };
+    setTimeout(() => inp.focus(), 50);
+  });
+}
+function famListo() {
+  if (!db) return Promise.resolve(FAM);
+  if (!FAM) return famPedir();
+  return comprobar(FAM).then(ok => { if (ok) return FAM; try { localStorage.removeItem(FAM_LS); } catch (e) {} FAM = null; return famPedir(); }, () => FAM);
+}
+function cambiarClave() { if (confirm('¿Olvidar la clave en este móvil y escribirla otra vez?')) { try { localStorage.removeItem(FAM_LS); } catch (e) {} location.reload(); } }
+
+function escuchar() {
+  if (!db || !FAM) { $('#estado').textContent = 'sin nube'; return; }
+  docRef().onSnapshot(s => { const d = s.data() || {}; C = { aparatos: d.aparatos || {}, pc: d.pc || null, nombres: d.nombres || {} }; copia(); pintar(); },
+    err => { $('#estado').textContent = 'error de nube'; console.warn(err); });
+  db.doc(famDoc(FAM, 'impresora-3d')).onSnapshot(s => { const d = s.data() || {}; I3D = { envivo: d.envivo || null, impresiones: d.impresiones || {} }; pintar(); }, () => {});
+}
+
+pintar();
+famListo().then(escuchar);
+setInterval(() => { if (document.visibilityState === 'visible') pintar(); }, 60000);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
