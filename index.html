@@ -77,6 +77,15 @@
   .ev:first-child { border-top: 0; }
   #toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 20px); transform: translateX(-50%); background: #222; color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 15px; opacity: 0; transition: opacity .3s; pointer-events: none; z-index: 20; max-width: 90vw; }
   #toast.ver { opacity: 1; }
+  .apps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .apps a { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 10px 4px; text-align: center; text-decoration: none; color: var(--text); font-size: 13px; font-weight: 600; }
+  .apps a span { display: block; font-size: 26px; margin-bottom: 2px; }
+  .dia { display: grid; grid-template-columns: 74px 1fr; gap: 8px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 15px; }
+  .dia:first-of-type { border-top: 0; }
+  .tiempo { display: flex; align-items: center; gap: 14px; }
+  .tiempo .grande { font-size: 40px; line-height: 1; }
+  .barras { display: flex; align-items: flex-end; gap: 3px; height: 60px; margin-top: 8px; }
+  .barras i { flex: 1; background: var(--brand); border-radius: 3px 3px 0 0; min-height: 2px; }
   .grupo-n { font-size: 13px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; margin: 4px 0 2px; }
 </style>
 </head>
@@ -104,9 +113,10 @@
 // y familias/<id>/appdata/impresora-3d (la app de la impresora). Clave familiar: la misma del calendario.
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const APP_VERSION = '1.1';
+const APP_VERSION = '1.2';
 const VAPID = 'BBJK4Mqt-a0rIEX-VSPtNQmbtV4ZwLSOw2efJDFBTfN4-9i1Pmr4sNIvOb5RjEmDPmtS44OIr8s99a2-3BLTHy8';
-const VACIO = { aparatos: {}, pc: null, nombres: {}, compra: {}, tareas: {}, eventos: [], internet: {}, suscripciones: {}, ultimaOrden: null };
+const VACIO = { aparatos: {}, pc: null, nombres: {}, compra: {}, tareas: {}, eventos: [], internet: {}, suscripciones: {}, ultimaOrden: null, velocidad: [] };
+let CAL = null, TIEMPO = null;
 let C = Object.assign({}, VACIO), I3D = null;
 try { C = Object.assign({}, VACIO, JSON.parse(localStorage.getItem('micasa_copia')) || {}); } catch (e) {}
 const toast = t => { const x = $('#toast'); x.textContent = t; x.classList.add('ver'); clearTimeout(toast.t); toast.t = setTimeout(() => x.classList.remove('ver'), 3500); };
@@ -154,6 +164,7 @@ function pintarCasa() {
     <div class="chip"><span>Internet</span><b>${!pc ? '—' : pc.internetMs < 0 ? '❌' : '✅'}</b><span>${pc && pc.internetMs >= 0 ? pc.internetMs + ' ms' : ''}</span></div>
     <div class="chip"><span>Encendidos</span><b>${enc.length - moviles.length}</b><span>aparatos</span></div>
     <div class="chip"><span>Móviles</span><b>${moviles.length}</b><span>conectados</span></div></div>`;
+  h += tarjetaTiempo() + tarjetaCalendario() + `<h2>📱 Apps de la familia</h2><div class="apps">${APPS.map(([i, n, u]) => `<a href="${u}"><span>${i}</span>${n}</a>`).join('')}</div>`;
 
   // Impresora 3D (de su propia app)
   const V = I3D && I3D.envivo, imp3 = ids.find(id => A[id].tipo === '3d');
@@ -199,6 +210,7 @@ function pintarCasa() {
   h += `<div class="card" style="margin-top:22px"><details><summary>ℹ️ Cómo funciona</summary><p class="muted">El ordenador de casa mira el wifi cada 2 minutos y lo apunta aquí. Toca cualquier aparato para ponerle nombre y sala.</p>
     <p class="muted">La app <b>mira</b> qué está encendido, el tóner de la HP y la impresora 3D, y <b>maneja las teles</b> (pausa, volumen, parar). Las órdenes las hace el PC: tardan unos segundos y solo funcionan con el PC encendido. Para <b>encender y apagar</b> enchufes o ver las cámaras hace falta conectar tu cuenta de Xiaomi, Tuya o Ezviz (lo haces tú, una vez).</p>
     ${ocultos.length ? `<p class="muted">${ocultos.length} aparato(s) ocultos. <a href="#" onclick="mostrarOcultos();return false">Volver a mostrarlos</a></p>` : ''}
+    ${pc && pc.copia ? `<p class="muted">💾 Copia de seguridad de todas las apps en el PC: ${hora(pc.copia)} (una por semana, se guardan 3 meses).</p>` : ''}
     <p class="muted">Versión ${APP_VERSION} · <a href="#" onclick="cambiarClave();return false">cambiar clave</a></p></details></div>`;
   $('#casa').innerHTML = h;
 }
@@ -232,6 +244,63 @@ function guardarNombre(id, o) {
   if (db && FAM) docRef().set({ nombres: { [id]: o } }, { merge: true }).catch(err => alert('No se pudo guardar: ' + err.message));
 }
 function mostrarOcultos() { Object.keys(C.nombres).filter(oculto).forEach(id => guardarNombre(id, Object.assign({}, C.nombres[id], { oculto: false }))); }
+// ── Apps de la familia ──
+const APPS = [['📅', 'Calendario', 'https://elguaro433.github.io/calendario-familia/'], ['💶', 'Finanzas', 'https://elguaro433.github.io/familia-diaz-gonzalez/'],
+  ['🧊', 'Impresora 3D', 'https://elguaro433.github.io/impresora-3d/'], ['🎵', 'Mi Música', 'https://elguaro433.github.io/mi-musica/'],
+  ['💼', 'Mi Trabajo', 'https://elguaro433.github.io/mi-trabajo/'], ['🚀', 'Aventura Espacial', 'https://elguaro433.github.io/aventura-espacial/']];
+
+// ── Calendario familiar: hoy y los próximos 7 días (lo privado no sale) ──
+const dHoy = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
+function ocurrencias(desde, hasta) {
+  const res = [];
+  Object.values((CAL && CAL.eventos) || {}).forEach(ev => {
+    if (!ev || !ev.fecha || ev.privado || ev.soloElibel) return;
+    const [y, m, d] = ev.fecha.split('-').map(Number), base = new Date(y, m - 1, d);
+    const poner = f => { if (f >= base && f >= desde && f <= hasta) res.push({ ev, f, edad: ev.anioConocido && ev.repite === 'anual' ? f.getFullYear() - y : null }); };
+    if (ev.repite === 'anual') for (let a = desde.getFullYear(); a <= hasta.getFullYear(); a++) poner(new Date(a, m - 1, Math.min(d, new Date(a, m, 0).getDate())));
+    else if (ev.repite === 'mensual') { for (let f = new Date(desde.getFullYear(), desde.getMonth(), 1); f <= hasta; f.setMonth(f.getMonth() + 1)) poner(new Date(f.getFullYear(), f.getMonth(), Math.min(d, new Date(f.getFullYear(), f.getMonth() + 1, 0).getDate()))); }
+    else if (ev.repite === 'semanal') { let f = new Date(base); while (f < desde) f.setDate(f.getDate() + 7); for (; f <= hasta; f.setDate(f.getDate() + 7)) poner(new Date(f)); }
+    else poner(base);
+  });
+  return res.sort((a, b) => a.f - b.f || (a.ev.hora || '').localeCompare(b.ev.hora || ''));
+}
+const ICO_CAL = { cumple: '🎂', aniversario: '💍', escuela: '🏫', recuerdo: '🕯️', recordatorio: '📌' };
+function tarjetaCalendario() {
+  if (!CAL) return '';
+  const hoy = dHoy(), lista = ocurrencias(hoy, new Date(+hoy + 7 * 864e5));
+  const cuando = f => { const n = Math.round((f - hoy) / 864e5); return n === 0 ? '<b>Hoy</b>' : n === 1 ? 'Mañana' : f.toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric' }); };
+  return `<h2>📅 Esta semana</h2><div class="card">${lista.length ? lista.slice(0, 8).map(o => `<div class="dia"><span class="muted">${cuando(o.f)}${o.ev.hora ? ' ' + esc(o.ev.hora) : ''}</span><span>${ICO_CAL[o.ev.tipo] || '📌'} ${esc(o.ev.titulo)}${o.edad ? ` <span class="muted">(${o.edad} años)</span>` : ''}</span></div>`).join('') : '<p class="muted" style="margin:0">Nada apuntado para estos 7 días.</p>'}
+    <a class="btn sec ancho" href="https://elguaro433.github.io/calendario-familia/">Abrir el calendario ›</a></div>`;
+}
+
+// ── El tiempo (Open-Meteo, gratis y sin cuenta). La ubicación se queda en este móvil ──
+const COD = c => c === 0 ? ['☀️', 'Despejado'] : c <= 2 ? ['🌤️', 'Algunas nubes'] : c === 3 ? ['☁️', 'Nublado'] : c <= 48 ? ['🌫️', 'Niebla'] : c <= 57 ? ['🌦️', 'Llovizna'] : c <= 67 ? ['🌧️', 'Lluvia'] : c <= 77 ? ['❄️', 'Nieve'] : c <= 82 ? ['🌧️', 'Chubascos'] : c <= 86 ? ['🌨️', 'Nieve'] : ['⛈️', 'Tormenta'];
+function tarjetaTiempo() {
+  let pos = null; try { pos = JSON.parse(localStorage.getItem('micasa_pos')); } catch (e) {}
+  if (!pos) return `<h2>🌤️ El tiempo</h2><div class="card"><p class="muted" style="margin:0 0 4px">Para ver el tiempo de casa, deja que la app sepa dónde estás (se queda solo en este móvil).</p><button class="btn ancho" onclick="pedirUbicacion()">📍 Ver el tiempo de aquí</button></div>`;
+  if (!TIEMPO) { cargarTiempo(pos); return `<h2>🌤️ El tiempo</h2><div class="card muted">Cargando el tiempo…</div>`; }
+  const c = TIEMPO.current, dd = TIEMPO.daily, [ic, tx] = COD(c.weather_code);
+  const ahora = new Date(), horas = TIEMPO.hourly.time.map((t, i) => ({ t: new Date(t), p: TIEMPO.hourly.precipitation_probability[i] })).filter(x => x.t > ahora && x.t - ahora < 15 * 3600e3);
+  const lluvia = horas.find(x => x.p >= 50);
+  return `<h2>🌤️ El tiempo</h2><div class="card"><div class="tiempo"><span class="grande">${ic}</span><div><b style="font-size:22px">${Math.round(c.temperature_2m)}°</b> <span class="muted">${tx}</span><br>
+    <span class="muted">Hoy ${Math.round(dd.temperature_2m_min[0])}° / ${Math.round(dd.temperature_2m_max[0])}° · lluvia ${dd.precipitation_probability_max[0]}% · mañana ${COD(dd.weather_code[1])[0]} ${Math.round(dd.temperature_2m_min[1])}° / ${Math.round(dd.temperature_2m_max[1])}°</span></div></div>
+    ${lluvia ? `<p style="margin:8px 0 0">☔ <b>Probable lluvia hacia las ${lluvia.t.getHours()}:00</b> (${lluvia.p}%). Mejor llevar paraguas.</p>` : ''}</div>`;
+}
+function pedirUbicacion() {
+  if (!navigator.geolocation) return toast('Este móvil no da la ubicación');
+  navigator.geolocation.getCurrentPosition(p => { const pos = { lat: +p.coords.latitude.toFixed(2), lon: +p.coords.longitude.toFixed(2) }; try { localStorage.setItem('micasa_pos', JSON.stringify(pos)); } catch (e) {} TIEMPO = null; pintarCasa(); },
+    () => toast('Sin permiso de ubicación. Puedes darlo en Ajustes → Safari → Ubicación.'), { timeout: 15000 });
+}
+let cargandoTiempo = false;
+async function cargarTiempo(pos) {
+  if (cargandoTiempo) return; cargandoTiempo = true;
+  try {
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${pos.lat}&longitude=${pos.lon}&current=temperature_2m,weather_code&hourly=precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=2`);
+    TIEMPO = await r.json(); TIEMPO.cargado = Date.now(); pintarCasa();
+  } catch (e) { console.warn(e); } finally { cargandoTiempo = false; }
+}
+setInterval(() => { if (TIEMPO && Date.now() - TIEMPO.cargado > 30 * 60e3) { TIEMPO = null; pintarCasa(); } }, 5 * 60e3);
+
 // ── Teles: la orden se apunta en la nube y el PC la hace en unos segundos ──
 function orden(aparato, accion) {
   if (!db || !FAM) return toast('Sin conexión');
@@ -305,6 +374,12 @@ function pintarAvisos() {
   const cortes = ((C.internet || {}).cortes || []).filter(c => Date.now() - new Date(c.desde) < 30 * 864e5);
   h += `<h2>🌐 Internet (últimos 30 días)</h2><div class="card">${cortes.length ? `<b>${cortes.length} corte${cortes.length > 1 ? 's' : ''}</b> · ${cortes.reduce((s, c) => s + c.min, 0)} min sin internet en total
     ${cortes.slice().reverse().slice(0, 10).map(c => `<div class="muted">· ${hora(c.desde)} — ${c.min} min</div>`).join('')}` : '✅ Sin cortes apuntados.'}<p class="muted" style="margin:6px 0 0">Útil para reclamar a la compañía si se corta a menudo.</p></div>`;
+  const vel = (C.velocidad || []).slice(-30);
+  if (vel.length) {
+    const u = vel[vel.length - 1], max = Math.max(...vel.map(v => v.bajada), 1);
+    h += `<h2>🚀 Velocidad de internet</h2><div class="card"><b style="font-size:20px">⬇️ ${u.bajada} Mbps · ⬆️ ${u.subida} Mbps</b><div class="muted">Medida ${hace(u.t)} · respuesta ${u.ping} ms · se mide una vez al día</div>
+      ${vel.length > 1 ? `<div class="barras">${vel.map(v => `<i style="height:${Math.max(3, v.bajada / max * 100)}%" title="${v.bajada} Mbps"></i>`).join('')}</div><div class="muted">Bajada de los últimos ${vel.length} días (media ${Math.round(vel.reduce((s, v) => s + v.bajada, 0) / vel.length)} Mbps)</div>` : ''}</div>`;
+  }
   const ev = (C.eventos || []).slice().reverse();
   h += `<h2>🕑 Lo último que ha pasado</h2><div class="card">${ev.length ? ev.slice(0, 40).map(e => `<div class="ev"><span>${e.ico}</span><div>${esc(e.texto)}<div class="muted">${hora(e.t)}</div></div></div>`).join('') : '<p class="muted" style="margin:0">Aún no ha pasado nada.</p>'}</div>`;
   $('#avisos').innerHTML = h;
@@ -408,11 +483,12 @@ function escuchar() {
   if (!db || !FAM) { $('#estado').textContent = 'sin nube'; return; }
   docRef().onSnapshot(s => {
     const d = s.data() || {};
-    C = { aparatos: d.aparatos || {}, pc: d.pc || null, nombres: d.nombres || {}, compra: d.compra || {}, tareas: d.tareas || {}, eventos: d.eventos || [], internet: d.internet || {}, suscripciones: d.suscripciones || {}, ultimaOrden: d.ultimaOrden || null };
+    C = { aparatos: d.aparatos || {}, pc: d.pc || null, nombres: d.nombres || {}, compra: d.compra || {}, tareas: d.tareas || {}, eventos: d.eventos || [], internet: d.internet || {}, suscripciones: d.suscripciones || {}, ultimaOrden: d.ultimaOrden || null, velocidad: d.velocidad || [] };
     if (ordenPend && C.ultimaOrden && C.ultimaOrden.id === ordenPend) { toast('📺 ' + C.ultimaOrden.texto); ordenPend = null; }
     copia(); pintar();
   },
     err => { $('#estado').textContent = 'error de nube'; console.warn(err); });
+  db.doc(famDoc(FAM, 'calendario-eventos')).onSnapshot(s => { CAL = s.data() || {}; pintarCasa(); }, () => {});
   db.doc(famDoc(FAM, 'impresora-3d')).onSnapshot(s => { const d = s.data() || {}; I3D = { envivo: d.envivo || null, impresiones: d.impresiones || {} }; pintar(); }, () => {});
 }
 

@@ -11,3 +11,6 @@ App del móvil con los aparatos de casa: qué está encendido, el tóner de la i
 - `python casa.py prueba` enseña lo que ve sin subir nada; `python casa.py una` lo sube una vez.
 - Nombres y salas de cada aparato se ponen tocándolo en la app (campo `nombres` de la nube).
 - Nada privado en este repositorio: la clave familiar vive en `../../Familia/.clave_familiar_id`.
+- **Portada:** el tiempo (Open-Meteo, la ubicación se guarda solo en el móvil), el calendario familiar de los próximos 7 días (sin lo privado; los avisos del calendario los manda su propia app) y accesos a todas las apps de la familia.
+- **Velocidad de internet:** una vez al día desde las 10:00 (Cloudflare, 50 MB de bajada y 10 MB de subida), guardada en `velocidad` (90 días).
+- **Copia de seguridad semanal** de todos los documentos de `appdata` (menos los `backup-*`) en `../../Familia/copias_nube/AAAA-MM-DD/`. Se guardan las 12 últimas.

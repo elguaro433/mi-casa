@@ -278,6 +278,7 @@ def tareas_de_hoy(doc, est):
 def subir(d, eventos_nuevos=(), doc=None):
     campos = {'aparatos': _val(d['aparatos']), 'pc': _val(d['pc'])}; masc = ['aparatos', 'pc']
     if 'internet' in d: campos['internet'] = _val(d['internet']); masc.append('internet')
+    if 'velocidad' in d: campos['velocidad'] = _val(d['velocidad']); masc.append('velocidad')
     if eventos_nuevos:
         lista = ((doc or {}).get('eventos') or []) + [{'t': time.strftime('%Y-%m-%dT%H:%M:%S'), 'ico': i, 'texto': t} for i, t, _, _ in eventos_nuevos]
         campos['eventos'] = _val(lista[-60:]); masc.append('eventos')
@@ -306,10 +307,53 @@ def atender_ordenes(previos):
         log('Orden %s: %s → %s' % (o.get('accion'), o.get('aparato', ''), res))
         nube('PATCH', {'fields': {'ultimaOrden': _val({'id': oid, 'texto': res, 't': time.strftime('%Y-%m-%dT%H:%M:%S')})}}, ('ordenes.' + oid, 'ultimaOrden'))
 
+# ── Una vez al día: velocidad de internet ──
+UA = {'User-Agent': 'Mozilla/5.0 (casa)'}
+def medir_velocidad():
+    t = time.time(); urllib.request.urlopen(urllib.request.Request('https://speed.cloudflare.com/__down?bytes=0', headers=UA), timeout=15).read(); ping = (time.time() - t) * 1000
+    t = time.time(); n = len(urllib.request.urlopen(urllib.request.Request('https://speed.cloudflare.com/__down?bytes=50000000', headers=UA), timeout=120).read()); baja = n * 8 / (time.time() - t) / 1e6
+    datos = os.urandom(10_000_000)
+    t = time.time(); urllib.request.urlopen(urllib.request.Request('https://speed.cloudflare.com/__up', data=datos, headers=UA), timeout=120).read(); sube = len(datos) * 8 / (time.time() - t) / 1e6
+    return {'t': time.strftime('%Y-%m-%dT%H:%M:%S'), 'bajada': round(baja), 'subida': round(sube), 'ping': round(ping)}
+
+def velocidad_del_dia(doc, est):
+    hoy = time.strftime('%Y-%m-%d')
+    if est.get('velocidadDia') == hoy or time.localtime().tm_hour < 10: return None
+    est['velocidadDia'] = hoy
+    try: v = medir_velocidad()
+    except Exception as ex: log('Velocidad sin medir: %r' % ex); return None
+    log('Velocidad: %(bajada)s Mbps bajada, %(subida)s subida, %(ping)s ms' % v)
+    return ((doc.get('velocidad') or []) + [v])[-90:]
+
+# ── Una vez a la semana: copia de seguridad de las apps familiares en el PC ──
+COPIAS = os.path.join(AQUI, '..', '..', 'Familia', 'copias_nube')   # fuera de cualquier repositorio
+def copia_semanal(est):
+    if time.time() - float(est.get('copiaT') or 0) < 7 * 86400: return
+    try:
+        fam = open(FAM_ARCHIVO, encoding='utf-8').read().strip()
+        base = (NUBE % fam).rsplit('/', 1)[0]
+        lista = json.load(urllib.request.urlopen(base + '?pageSize=100&mask.fieldPaths=x', timeout=30)).get('documents', [])
+        nombres = [d['name'].rsplit('/', 1)[1] for d in lista if not d['name'].rsplit('/', 1)[1].startswith('backup-')]
+        carpeta = os.path.join(COPIAS, time.strftime('%Y-%m-%d'))
+        os.makedirs(carpeta, exist_ok=True)
+        for n in nombres:
+            d = json.load(urllib.request.urlopen(base + '/' + n, timeout=60))
+            json.dump({k: py(v) for k, v in d.get('fields', {}).items()}, open(os.path.join(carpeta, n + '.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+        viejas = sorted(x for x in os.listdir(COPIAS) if re.match(r'\d{4}-\d{2}-\d{2}$', x))[:-12]   # se quedan las 12 últimas (3 meses)
+        import shutil
+        for v in viejas: shutil.rmtree(os.path.join(COPIAS, v), ignore_errors=True)
+        est['copiaT'] = time.time(); est['copiaUltima'] = time.strftime('%Y-%m-%dT%H:%M:%S')
+        log('Copia de seguridad: %d apps en %s' % (len(nombres), carpeta))
+    except Exception as ex: log('Copia de seguridad fallida: %r' % ex)
+
 def una_vuelta(previos, est):
     doc = leer()
     d = vuelta(previos)
     ev = revisar_eventos(d, doc, est) + tareas_de_hoy(doc, est)
+    vel = velocidad_del_dia(doc, est)
+    if vel: d['velocidad'] = vel
+    copia_semanal(est)
+    if est.get('copiaUltima'): d['pc']['copia'] = est['copiaUltima']
     subir(d, ev, doc)
     for ico, texto, titulo, url in ev:
         log('Aviso: ' + texto); avisar(doc, ico + ' ' + titulo, texto, url)
