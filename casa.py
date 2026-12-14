@@ -19,6 +19,10 @@ VER = 'una' in ARGS or 'prueba' in ARGS
 def log(t):
     if VER: print(t)
     try:
+        if os.path.getsize(REGISTRO) > 400_000:   # se queda con la mitad más nueva
+            datos = open(REGISTRO, encoding='utf-8', errors='ignore').read(); open(REGISTRO, 'w', encoding='utf-8').write(datos[-200_000:])
+    except OSError: pass
+    try:
         with open(REGISTRO, 'a', encoding='utf-8') as f: f.write(time.strftime('%d/%m %H:%M ') + t + '\n')
     except OSError: pass
 
@@ -63,8 +67,14 @@ def mi_red():
     return ipaddress.ip_network(ip + '/24', strict=False), ip
 
 def tabla_arp(red):
-    def ping(ip): subprocess.run(['ping', '-n', '1', '-w', '400', str(ip)], capture_output=True, creationflags=0x08000000)
-    with cf.ThreadPoolExecutor(64) as ex: list(ex.map(ping, red.hosts()))
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        for _ in range(2):
+            for ip in red.hosts():
+                try: s.sendto(b'\0', (str(ip), 9))
+                except OSError: pass
+            time.sleep(1.5)
+    finally: s.close()
     salida = subprocess.run(['arp', '-a'], capture_output=True, text=True, encoding='cp850', errors='ignore', creationflags=0x08000000).stdout
     return {ip: mac.upper().replace('-', ':') for ip, mac in re.findall(r'(\d+\.\d+\.\d+\.\d+)\s+([0-9a-f-]{17})\s+din', salida, re.I)
             if ipaddress.ip_address(ip) in red}
@@ -235,6 +245,7 @@ def revisar_eventos(d, doc, est):
         est.setdefault('cortes', []).append({'desde': desde, 'hasta': ahora, 'min': mins}); est['cortes'] = est['cortes'][-40:]
         d['internet'] = {'cortes': est['cortes']}
         ev.append(('🌐', 'Internet ha vuelto. Estuvo caído %d min.' % mins, 'Internet ha vuelto', './'))
+    elif est.get('cortes') and not (doc.get('internet') or {}).get('cortes'): d['internet'] = {'cortes': est['cortes']}
     # Tóner: avisar una vez por color al bajar del 15 %
     ton = est.setdefault('toner', {})
     for k, a in A.items():
@@ -288,10 +299,14 @@ def subir(d, eventos_nuevos=(), doc=None):
 def atender_ordenes(previos):
     try: ords = leer('ordenes').get('ordenes') or {}
     except Exception: return
+    from datetime import datetime, timezone
     for oid, o in sorted(ords.items()):
         res = ''
         try:
-            if o.get('accion') == 'probar':
+            try: edad = (datetime.now(timezone.utc) - datetime.fromisoformat(str(o.get('t')).replace('Z', '+00:00'))).total_seconds()
+            except ValueError: edad = 0
+            if edad > 120: res = 'no se hizo: llegó tarde (el PC estaba apagado o dormido)'
+            elif o.get('accion') == 'probar':
                 n = avisar(leer('suscripciones'), '🏠 Mi Casa', 'Los avisos funcionan en este móvil ✅', './', 'prueba', solo=o.get('sub'))
                 res = 'aviso de prueba enviado' if n else 'no se pudo entregar el aviso'
             else:
@@ -305,7 +320,8 @@ def atender_ordenes(previos):
                 else: res = 'ese aparato no se puede manejar'
         except Exception as ex: res = 'no se pudo: %s' % ex
         log('Orden %s: %s → %s' % (o.get('accion'), o.get('aparato', ''), res))
-        nube('PATCH', {'fields': {'ultimaOrden': _val({'id': oid, 'texto': res, 't': time.strftime('%Y-%m-%dT%H:%M:%S')})}}, ('ordenes.' + oid, 'ultimaOrden'))
+        try: nube('PATCH', {'fields': {'ultimaOrden': _val({'id': oid, 'texto': res, 't': time.strftime('%Y-%m-%dT%H:%M:%S')})}}, ('ordenes.' + oid, 'ultimaOrden'))
+        except Exception as ex: log('No pude responder a la orden: %r' % ex)
 
 # ── Una vez al día: velocidad de internet ──
 UA = {'User-Agent': 'Mozilla/5.0 (casa)'}
@@ -346,17 +362,26 @@ def copia_semanal(est):
         log('Copia de seguridad: %d apps en %s' % (len(nombres), carpeta))
     except Exception as ex: log('Copia de seguridad fallida: %r' % ex)
 
+ULTIMO_DOC = {}
 def una_vuelta(previos, est):
-    doc = leer()
+    global ULTIMO_DOC
     d = vuelta(previos)
+    try: doc = ULTIMO_DOC = leer()
+    except Exception: doc = ULTIMO_DOC   # sin internet: se sigue mirando la casa y se apunta el corte
     ev = revisar_eventos(d, doc, est) + tareas_de_hoy(doc, est)
     vel = velocidad_del_dia(doc, est)
     if vel: d['velocidad'] = vel
     copia_semanal(est)
     if est.get('copiaUltima'): d['pc']['copia'] = est['copiaUltima']
-    subir(d, ev, doc)
-    for ico, texto, titulo, url in ev:
-        log('Aviso: ' + texto); avisar(doc, ico + ' ' + titulo, texto, url)
+    pend = [tuple(x) for x in est.get('pendientes') or []] + ev   # avisos que no salieron por falta de internet
+    try:
+        subir(d, pend, doc)
+        for ico, texto, titulo, url in pend:
+            log('Aviso: ' + texto); avisar(doc, ico + ' ' + titulo, texto, url)
+        est['pendientes'] = []
+    except Exception as ex:
+        est['pendientes'] = [list(x) for x in pend][-20:]
+        log('Sin nube ahora (%s): %d aviso(s) guardados para luego' % (type(ex).__name__, len(pend)))
     guardar_estado(est)
     return d
 
@@ -375,9 +400,10 @@ if __name__ == '__main__':
     log('Mi Casa en marcha')
     previos, est, ultima = leer_previos(), cargar_estado(), 0
     while True:
-        if time.time() - ultima >= 120:
-            ultima = time.time()
-            try: previos = una_vuelta(previos, est)['aparatos']
-            except Exception as ex: log('Error: %r' % ex)
-        atender_ordenes(previos)
-        time.sleep(8)
+        try:
+            if time.time() - ultima >= 120:
+                ultima = time.time()
+                previos = una_vuelta(previos, est)['aparatos']
+            atender_ordenes(previos)
+        except Exception as ex: log('Error: %r' % ex)
+        time.sleep(15)

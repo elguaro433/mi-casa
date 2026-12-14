@@ -113,7 +113,7 @@
 // y familias/<id>/appdata/impresora-3d (la app de la impresora). Clave familiar: la misma del calendario.
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const APP_VERSION = '1.2';
+const APP_VERSION = '1.3';
 const VAPID = 'BBJK4Mqt-a0rIEX-VSPtNQmbtV4ZwLSOw2efJDFBTfN4-9i1Pmr4sNIvOb5RjEmDPmtS44OIr8s99a2-3BLTHy8';
 const VACIO = { aparatos: {}, pc: null, nombres: {}, compra: {}, tareas: {}, eventos: [], internet: {}, suscripciones: {}, ultimaOrden: null, velocidad: [] };
 let CAL = null, TIEMPO = null;
@@ -306,7 +306,7 @@ function orden(aparato, accion) {
   if (!db || !FAM) return toast('Sin conexión');
   const id = nuevoId('o'); ordenPend = id;
   docRef().set({ ordenes: { [id]: { aparato, accion, t: new Date().toISOString() } } }, { merge: true });
-  toast(C.pc && (Date.now() - new Date(C.pc.visto)) < 8 * 60e3 ? 'Enviado… (unos segundos)' : '💤 El PC está apagado: la orden se hará cuando se encienda');
+  toast(C.pc && (Date.now() - new Date(C.pc.visto)) < 8 * 60e3 ? 'Enviado… (tarda hasta 15 segundos)' : '💤 El PC está apagado: la orden se hará cuando se encienda');
 }
 let ordenPend = null;
 

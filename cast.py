@@ -40,7 +40,10 @@ def estado(ip, espera=4):
         s.sendall(_mensaje('urn:x-cast:com.google.cast.receiver', {'type': 'GET_STATUS', 'requestId': 1}))
         buf = b''
         while True:
-            while len(buf) < 4: buf += s.recv(4096) or b'!'
+            while len(buf) < 4:
+                t = s.recv(4096)
+                if not t: return None
+                buf += t
             n = struct.unpack('>I', buf[:4])[0]
             while len(buf) < 4 + n:
                 t = s.recv(65536)
@@ -73,9 +76,11 @@ class _Canal:
         import time
         fin = time.time() + segundos
         while time.time() < fin:
-            while len(self.buf) < 4: self.buf += self.s.recv(4096) or b''
+            while len(self.buf) < 4 + (struct.unpack('>I', self.buf[:4])[0] if len(self.buf) >= 4 else 0):
+                t = self.s.recv(65536)
+                if not t: raise ConnectionError('la tele cerró la conexión')
+                self.buf += t
             n = struct.unpack('>I', self.buf[:4])[0]
-            while len(self.buf) < 4 + n: self.buf += self.s.recv(65536)
             m, self.buf = self.buf[4:4 + n], self.buf[4 + n:]
             try: d = json.loads(_carga(m) or '{}')
             except ValueError: continue
