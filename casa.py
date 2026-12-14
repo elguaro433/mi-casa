@@ -162,21 +162,159 @@ def vuelta(previos):
     except OSError: internet = -1
     return {'aparatos': aparatos, 'pc': {'visto': ahora, 'internetMs': internet, 'tarda': round(time.time() - t0)}}
 
-def subir(d):
-    nube('PATCH', {'fields': {'aparatos': _val(d['aparatos']), 'pc': _val(d['pc'])}}, ('aparatos', 'pc'))
-
+def py(v):
+    if 'mapValue' in v: return {k: py(x) for k, x in v['mapValue'].get('fields', {}).items()}
+    if 'arrayValue' in v: return [py(x) for x in v['arrayValue'].get('values', [])]
+    for k in ('stringValue', 'booleanValue', 'doubleValue'):
+        if k in v: return v[k]
+    if 'integerValue' in v: return int(v['integerValue'])
+    return None
+def leer(*campos):
+    """Documento de la nube (solo los campos pedidos, si se dan)."""
+    fam = open(FAM_ARCHIVO, encoding='utf-8').read().strip()
+    q = '&'.join('mask.fieldPaths=' + c for c in campos)
+    with urllib.request.urlopen(NUBE % fam + ('?' + q if q else ''), timeout=20) as r: d = json.load(r)
+    return {k: py(v) for k, v in d.get('fields', {}).items()}
 def leer_previos():
-    try:
-        f = nube().get('fields', {}).get('aparatos', {})
-        def py(v):
-            if 'mapValue' in v: return {k: py(x) for k, x in v['mapValue'].get('fields', {}).items()}
-            if 'arrayValue' in v: return [py(x) for x in v['arrayValue'].get('values', [])]
-            for k in ('stringValue', 'booleanValue', 'doubleValue'):
-                if k in v: return v[k]
-            if 'integerValue' in v: return int(v['integerValue'])
-            return None
-        return py(f) if f else {}
+    try: return leer('aparatos').get('aparatos') or {}
     except Exception: return {}
+
+# ── Memoria local (qué avisos ya se mandaron) ──
+ESTADO = os.path.join(AQUI, 'estado_local.json')
+def cargar_estado():
+    try: return json.load(open(ESTADO, encoding='utf-8'))
+    except (OSError, ValueError): return {}
+def guardar_estado(e): json.dump(e, open(ESTADO, 'w', encoding='utf-8'), ensure_ascii=False)
+
+# ── Notificaciones ──
+def avisar(doc, titulo, texto, url='./', etiqueta=None, solo=None):
+    """Manda la notificación a todos los móviles apuntados (o solo a uno). Borra los que ya no existen."""
+    try: import push
+    except Exception as ex: log('Sin notificaciones: %r' % ex); return 0
+    subs = doc.get('suscripciones') or {}
+    ok = 0
+    for sid, sub in subs.items():
+        if solo and sid != solo: continue
+        c = push.enviar(sub, titulo, texto, url, etiqueta)
+        if c in (200, 201, 202): ok += 1
+        elif c in (404, 410):
+            nube('PATCH', {'fields': {}}, ('suscripciones.' + sid,)); log('Móvil dado de baja de los avisos: ' + sub.get('nombre', sid))
+        else: log('Aviso no entregado (%s) a %s' % (c, sub.get('nombre', sid)))
+    return ok
+
+IMP3D = 'https://elguaro433.github.io/impresora-3d/'
+def nombre(doc, k, a): return ((doc.get('nombres') or {}).get(k) or {}).get('nombre') or a.get('sugerido', 'Aparato')
+
+def revisar_eventos(d, doc, est):
+    """Compara con la vuelta anterior y devuelve los eventos nuevos [(icono, texto, titulo_push, url)]."""
+    ev, A = [], d['aparatos']
+    ahora = time.strftime('%Y-%m-%dT%H:%M:%S')
+    # Aparatos nuevos en el wifi
+    conocidos = set(est.get('conocidos') or [])
+    if conocidos:
+        for k, a in A.items():
+            if k not in conocidos and a.get('encendido'):
+                ev.append(('🆕', 'Se conectó un aparato nuevo al wifi: %s (%s, %s)' % (a['sugerido'], a.get('fabricante') or 'fabricante desconocido', a['ip']), 'Aparato nuevo en el wifi', './'))
+    est['conocidos'] = sorted(conocidos | set(A))
+    # Cámaras: avisar si llevan 2 vueltas (unos 4 min) sin verse, y cuando vuelven
+    caidas = est.setdefault('camaras', {})
+    for k, a in A.items():
+        if a.get('tipo') != 'camara': continue
+        n = nombre(doc, k, a)
+        if not a.get('encendido'):
+            caidas[k] = caidas.get(k, 0) + 1
+            if caidas[k] == 2: ev.append(('📷', '%s se ha desconectado.' % n, 'Cámara desconectada', './'))
+        else:
+            if caidas.get(k, 0) >= 2: ev.append(('📷', '%s vuelve a funcionar.' % n, 'Cámara conectada otra vez', './'))
+            caidas[k] = 0
+    # Internet: apuntar cortes y avisar cuando vuelve
+    ms = d['pc']['internetMs']
+    if ms < 0 and not est.get('corte'): est['corte'] = ahora
+    elif ms >= 0 and est.get('corte'):
+        desde = est.pop('corte'); mins = max(1, round((time.time() - time.mktime(time.strptime(desde, '%Y-%m-%dT%H:%M:%S'))) / 60))
+        est.setdefault('cortes', []).append({'desde': desde, 'hasta': ahora, 'min': mins}); est['cortes'] = est['cortes'][-40:]
+        d['internet'] = {'cortes': est['cortes']}
+        ev.append(('🌐', 'Internet ha vuelto. Estuvo caído %d min.' % mins, 'Internet ha vuelto', './'))
+    # Tóner: avisar una vez por color al bajar del 15 %
+    ton = est.setdefault('toner', {})
+    for k, a in A.items():
+        for t in ((a.get('papel') or {}).get('toner') or []):
+            c = k + t['color']
+            if 0 <= t['nivel'] <= 15 and not ton.get(c): ton[c] = 1; ev.append(('🖨️', 'Queda poco tóner %s (%d %%) en %s.' % (t['color'].lower(), t['nivel'], nombre(doc, k, a)), 'Poco tóner', './'))
+            elif t['nivel'] > 25: ton.pop(c, None)
+    # Impresora 3D: cuando debería haber terminado un envío (hora de Slicer Next)
+    try:
+        imp = leer_otro('impresora-3d', 'impresiones', 'envivo')
+        hechos = set(est.get('avisos3d') or [])
+        for p in (imp.get('impresiones') or {}).values():
+            if p.get('ok') or not p.get('inicio') or p['id'] in hechos: continue
+            fin = time.mktime(time.strptime(p['inicio'], '%Y-%m-%dT%H:%M')) + float(p.get('horas') or 0) * 3600
+            if fin <= time.time() < fin + 3 * 3600:
+                hechos.add(p['id']); ev.append(('🧊', 'La impresora 3D debería haber terminado: %s. ¿Qué tal salió?' % p.get('nombre', ''), 'Impresora 3D terminada', IMP3D))
+            elif time.time() >= fin + 3 * 3600: hechos.add(p['id'])   # antiguas: no avisar
+        est['avisos3d'] = sorted(hechos)[-200:]
+    except Exception as ex: log('Sin datos de la impresora 3D: %r' % ex)
+    return ev
+
+def leer_otro(doc, *campos):
+    fam = open(FAM_ARCHIVO, encoding='utf-8').read().strip()
+    url = (NUBE % fam).rsplit('/', 1)[0] + '/' + doc + '?' + '&'.join('mask.fieldPaths=' + c for c in campos)
+    with urllib.request.urlopen(url, timeout=20) as r: return {k: py(v) for k, v in json.load(r).get('fields', {}).items()}
+
+def tareas_de_hoy(doc, est):
+    """Una vez al día, desde las 9:00: recordar las tareas de casa que tocan."""
+    hoy = time.strftime('%Y-%m-%d')
+    if est.get('tareasDia') == hoy or time.localtime().tm_hour < 9: return []
+    est['tareasDia'] = hoy
+    tocan = []
+    for t in (doc.get('tareas') or {}).values():
+        if not isinstance(t, dict) or not t.get('texto'): continue
+        cada = int(t.get('cada') or 0)
+        if not t.get('ultima'): tocan.append(t['texto']); continue
+        if cada and time.time() >= time.mktime(time.strptime(t['ultima'], '%Y-%m-%d')) + cada * 86400: tocan.append(t['texto'])
+    if not tocan: return []
+    return [('📋', 'Hoy toca: ' + ', '.join(tocan), 'Tareas de casa', './#tareas')]
+
+def subir(d, eventos_nuevos=(), doc=None):
+    campos = {'aparatos': _val(d['aparatos']), 'pc': _val(d['pc'])}; masc = ['aparatos', 'pc']
+    if 'internet' in d: campos['internet'] = _val(d['internet']); masc.append('internet')
+    if eventos_nuevos:
+        lista = ((doc or {}).get('eventos') or []) + [{'t': time.strftime('%Y-%m-%dT%H:%M:%S'), 'ico': i, 'texto': t} for i, t, _, _ in eventos_nuevos]
+        campos['eventos'] = _val(lista[-60:]); masc.append('eventos')
+    nube('PATCH', {'fields': campos}, masc)
+
+# ── Órdenes desde el móvil (teles, probar avisos) ──
+def atender_ordenes(previos):
+    try: ords = leer('ordenes').get('ordenes') or {}
+    except Exception: return
+    for oid, o in sorted(ords.items()):
+        res = ''
+        try:
+            if o.get('accion') == 'probar':
+                n = avisar(leer('suscripciones'), '🏠 Mi Casa', 'Los avisos funcionan en este móvil ✅', './', 'prueba', solo=o.get('sub'))
+                res = 'aviso de prueba enviado' if n else 'no se pudo entregar el aviso'
+            else:
+                a = (previos or {}).get(o.get('aparato')) or {}
+                if a.get('tipo') == 'tele' and a.get('ip'):
+                    res = cast.ordenar(a['ip'], o['accion'], o.get('valor'))
+                    st = cast.estado(a['ip'])
+                    if st is not None:
+                        a['tele'] = st
+                        nube('PATCH', {'fields': {'aparatos': _val({o['aparato']: a})}}, ('aparatos.' + o['aparato'],))
+                else: res = 'ese aparato no se puede manejar'
+        except Exception as ex: res = 'no se pudo: %s' % ex
+        log('Orden %s: %s → %s' % (o.get('accion'), o.get('aparato', ''), res))
+        nube('PATCH', {'fields': {'ultimaOrden': _val({'id': oid, 'texto': res, 't': time.strftime('%Y-%m-%dT%H:%M:%S')})}}, ('ordenes.' + oid, 'ultimaOrden'))
+
+def una_vuelta(previos, est):
+    doc = leer()
+    d = vuelta(previos)
+    ev = revisar_eventos(d, doc, est) + tareas_de_hoy(doc, est)
+    subir(d, ev, doc)
+    for ico, texto, titulo, url in ev:
+        log('Aviso: ' + texto); avisar(doc, ico + ' ' + titulo, texto, url)
+    guardar_estado(est)
+    return d
 
 if __name__ == '__main__':
     if VER:
@@ -191,9 +329,11 @@ if __name__ == '__main__':
     _m = k32.CreateMutexW(None, False, 'MiCasa_vigilante')
     if ctypes.get_last_error() == 183: sys.exit(0)
     log('Mi Casa en marcha')
-    previos = leer_previos()
+    previos, est, ultima = leer_previos(), cargar_estado(), 0
     while True:
-        try:
-            d = vuelta(previos); subir(d); previos = d['aparatos']
-        except Exception as ex: log('Error: %r' % ex)
-        time.sleep(120)
+        if time.time() - ultima >= 120:
+            ultima = time.time()
+            try: previos = una_vuelta(previos, est)['aparatos']
+            except Exception as ex: log('Error: %r' % ex)
+        atender_ordenes(previos)
+        time.sleep(8)

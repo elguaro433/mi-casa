@@ -60,6 +60,68 @@ def estado(ip, espera=4):
         try: s.close()
         except OSError: pass
 
+class _Canal:
+    """Conexión Cast abierta para mandar órdenes."""
+    def __init__(self, ip):
+        ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+        self.s = ctx.wrap_socket(socket.create_connection((ip, 8009), timeout=5)); self.buf = b''; self.req = 10
+        self.mandar('urn:x-cast:com.google.cast.tp.connection', {'type': 'CONNECT'})
+    def mandar(self, ns, datos, dest='receiver-0'):
+        if 'requestId' not in datos and datos.get('type') not in ('CONNECT', 'PONG'): self.req += 1; datos['requestId'] = self.req
+        self.s.sendall(_mensaje(ns, datos, dest))
+    def esperar(self, tipo, segundos=5):
+        import time
+        fin = time.time() + segundos
+        while time.time() < fin:
+            while len(self.buf) < 4: self.buf += self.s.recv(4096) or b''
+            n = struct.unpack('>I', self.buf[:4])[0]
+            while len(self.buf) < 4 + n: self.buf += self.s.recv(65536)
+            m, self.buf = self.buf[4:4 + n], self.buf[4 + n:]
+            try: d = json.loads(_carga(m) or '{}')
+            except ValueError: continue
+            if d.get('type') == 'PING': self.mandar('urn:x-cast:com.google.cast.tp.heartbeat', {'type': 'PONG'}); continue
+            if d.get('type') == tipo: return d
+        return None
+    def cerrar(self):
+        try: self.s.close()
+        except OSError: pass
+
+RX = 'urn:x-cast:com.google.cast.receiver'
+MEDIA = 'urn:x-cast:com.google.cast.media'
+
+def ordenar(ip, accion, valor=None):
+    """accion: pausa | sigue | volumen (valor 0-100) | subir | bajar | silencio | parar. Devuelve texto con lo que pasó."""
+    c = _Canal(ip)
+    try:
+        c.mandar(RX, {'type': 'GET_STATUS'}); st = (c.esperar('RECEIVER_STATUS') or {}).get('status', {})
+        vol = (st.get('volume') or {}).get('level') or 0
+        apps = [a for a in st.get('applications', []) if not a.get('isIdleScreen')]
+        if accion in ('volumen', 'subir', 'bajar'):
+            nuevo = (int(valor) / 100 if accion == 'volumen' else vol + (0.05 if accion == 'subir' else -0.05))
+            nuevo = max(0.0, min(1.0, round(nuevo, 2)))
+            c.mandar(RX, {'type': 'SET_VOLUME', 'volume': {'level': nuevo}}); c.esperar('RECEIVER_STATUS', 3)
+            return 'volumen %d%%' % round(nuevo * 100)
+        if accion == 'silencio':
+            mudo = not (st.get('volume') or {}).get('muted')
+            c.mandar(RX, {'type': 'SET_VOLUME', 'volume': {'muted': mudo}}); c.esperar('RECEIVER_STATUS', 3)
+            return 'silencio' if mudo else 'con sonido'
+        if not apps: return 'no se está viendo nada'
+        app = apps[0]
+        if accion == 'parar':
+            c.mandar(RX, {'type': 'STOP', 'sessionId': app['sessionId']}); c.esperar('RECEIVER_STATUS', 3)
+            return 'parado ' + app.get('displayName', '')
+        if accion in ('pausa', 'sigue'):
+            t = app['transportId']
+            c.mandar('urn:x-cast:com.google.cast.tp.connection', {'type': 'CONNECT'}, t)
+            c.mandar(MEDIA, {'type': 'GET_STATUS'}, t)
+            ms = ((c.esperar('MEDIA_STATUS') or {}).get('status') or [{}])
+            if not ms or 'mediaSessionId' not in ms[0]: return app.get('displayName', '') + ' no deja pausar desde fuera'
+            c.mandar(MEDIA, {'type': 'PAUSE' if accion == 'pausa' else 'PLAY', 'mediaSessionId': ms[0]['mediaSessionId']}, t)
+            c.esperar('MEDIA_STATUS', 3)
+            return ('pausado ' if accion == 'pausa' else 'sigue ') + app.get('displayName', '')
+        return 'orden desconocida'
+    finally: c.cerrar()
+
 if __name__ == '__main__':
     import sys
     for ip in sys.argv[1:]: print(ip, estado(ip))

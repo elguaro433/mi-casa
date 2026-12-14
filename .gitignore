@@ -2,3 +2,5 @@ casa.log
 fabricantes.json
 __pycache__/
 _prueba*
+.vapid.pem
+estado_local.json

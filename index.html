@@ -57,6 +57,26 @@
   input, select { width: 100%; font: inherit; font-size: 17px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--text); margin: 4px 0 10px; }
   label { font-size: 14px; color: var(--muted); }
   details summary { cursor: pointer; font-weight: 600; }
+  nav { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 10px 14px 0; max-width: 640px; margin: 0 auto; position: sticky; top: 0; z-index: 5; background: var(--bg); padding-bottom: 8px; }
+  nav button { border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 12px; padding: 8px 4px; font: inherit; font-size: 13px; font-weight: 600; display: flex; flex-direction: column; align-items: center; gap: 2px; cursor: pointer; }
+  nav button .ico { font-size: 20px; }
+  nav button.on { background: var(--brand); color: #fff; border-color: var(--brand); }
+  section { display: none; } section.on { display: block; }
+  .mando { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin: 0 0 12px; }
+  .mando button { border: 1px solid var(--line); background: var(--bg); border-radius: 10px; font-size: 19px; padding: 8px 0; cursor: pointer; }
+  .item { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+  .item:first-child { border-top: 0; }
+  .item .txt { flex: 1; min-width: 0; }
+  .item.hecho .txt { text-decoration: line-through; color: var(--muted); }
+  .caja { width: 26px; height: 26px; border-radius: 8px; border: 2px solid var(--brand); flex: none; display: flex; align-items: center; justify-content: center; font-size: 16px; cursor: pointer; background: none; color: var(--brand); padding: 0; }
+  .item.hecho .caja { background: var(--brand); color: #fff; }
+  .nueva { display: flex; gap: 8px; } .nueva input { margin: 0; } .nueva .btn { flex: none; }
+  .peq { padding: 8px 12px; font-size: 14px; border-radius: 10px; }
+  .toca { color: var(--bad); font-weight: 600; }
+  .ev { display: grid; grid-template-columns: 28px 1fr; gap: 8px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 15px; }
+  .ev:first-child { border-top: 0; }
+  #toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 20px); transform: translateX(-50%); background: #222; color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 15px; opacity: 0; transition: opacity .3s; pointer-events: none; z-index: 20; max-width: 90vw; }
+  #toast.ver { opacity: 1; }
   .grupo-n { font-size: 13px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; margin: 4px 0 2px; }
 </style>
 </head>
@@ -65,16 +85,32 @@
   <h1>🏠 Mi Casa</h1>
   <div class="sub" id="estado">conectando…</div>
 </header>
-<main id="app"><p class="muted">Cargando…</p></main>
+<nav>
+  <button data-t="casa" class="on"><span class="ico">🏠</span>Casa</button>
+  <button data-t="compra"><span class="ico">🛒</span>Compra</button>
+  <button data-t="tareas"><span class="ico">📋</span>Tareas</button>
+  <button data-t="avisos"><span class="ico">🔔</span>Avisos</button>
+</nav>
+<main>
+  <section id="casa" class="on"><p class="muted">Cargando…</p></section>
+  <section id="compra"></section>
+  <section id="tareas"></section>
+  <section id="avisos"></section>
+</main>
+<div id="toast"></div>
 
 <script>
 // Mi Casa — lee familias/<id>/appdata/mi-casa (lo escribe casa.py en el PC cada 2 min)
 // y familias/<id>/appdata/impresora-3d (la app de la impresora). Clave familiar: la misma del calendario.
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const APP_VERSION = '1.0';
-let C = { aparatos: {}, pc: null, nombres: {} }, I3D = null;
-try { C = JSON.parse(localStorage.getItem('micasa_copia')) || C; } catch (e) {}
+const APP_VERSION = '1.1';
+const VAPID = 'BBJK4Mqt-a0rIEX-VSPtNQmbtV4ZwLSOw2efJDFBTfN4-9i1Pmr4sNIvOb5RjEmDPmtS44OIr8s99a2-3BLTHy8';
+const VACIO = { aparatos: {}, pc: null, nombres: {}, compra: {}, tareas: {}, eventos: [], internet: {}, suscripciones: {}, ultimaOrden: null };
+let C = Object.assign({}, VACIO), I3D = null;
+try { C = Object.assign({}, VACIO, JSON.parse(localStorage.getItem('micasa_copia')) || {}); } catch (e) {}
+const toast = t => { const x = $('#toast'); x.textContent = t; x.classList.add('ver'); clearTimeout(toast.t); toast.t = setTimeout(() => x.classList.remove('ver'), 3500); };
+const nuevoId = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
 
 const hace = iso => {
   if (!iso) return '';
@@ -94,7 +130,9 @@ const GRUPOS = [
   ['red', '📶 Wifi'], ['otro', '❔ Otros']
 ];
 
-function pintar() {
+function pintar() { pintarCasa(); pintarCompra(); pintarTareas(); pintarAvisos(); }
+
+function pintarCasa() {
   const A = C.aparatos || {}, ids = Object.keys(A).filter(id => !oculto(id));
   const pc = C.pc, edadPc = pc ? (Date.now() - new Date(pc.visto)) / 60e3 : 1e9, pcVivo = edadPc < 8;
   $('#estado').textContent = !pc ? 'esperando al PC…' : pcVivo ? 'actualizado ' + hace(pc.visto) : '💤 PC apagado · datos de ' + hora(pc.visto);
@@ -139,9 +177,12 @@ function pintar() {
   if (teles.length) {
     h += `<h2>📺 Teles</h2><div class="card">` + teles.map(id => {
       const a = A[id], T = a.tele;
-      const que = !a.encendido ? 'apagada' : !T ? 'encendida' : T.app ? `▶️ <b>${esc(T.app)}</b>${T.texto && T.texto !== T.app ? ' · ' + esc(T.texto) : ''}` : 'sin ver nada';
+      const que = !a.encendido ? 'apagada' : !T ? 'encendida' : T.app ? `▶️ <strong>${esc(T.app)}</strong>${T.texto && T.texto !== T.app ? ' · ' + esc(T.texto) : ''}` : 'sin ver nada';
       const vol = a.encendido && T ? ` · 🔊 ${T.silencio ? 'silencio' : T.volumen + '%'}` : '';
-      return fila(id, a, que + vol);
+      return fila(id, a, que + vol) + (a.encendido && T ? `<div class="mando">
+        <button onclick="orden('${id}','pausa')" title="Pausa">⏸️</button><button onclick="orden('${id}','sigue')" title="Seguir">▶️</button>
+        <button onclick="orden('${id}','bajar')" title="Bajar volumen">🔉</button><button onclick="orden('${id}','subir')" title="Subir volumen">🔊</button>
+        <button onclick="orden('${id}','silencio')" title="Silencio">🔇</button><button onclick="orden('${id}','parar')" title="Parar">⏹️</button></div>` : '');
     }).join('') + `</div>`;
   }
 
@@ -156,10 +197,10 @@ function pintar() {
 
   const ocultos = Object.keys(A).filter(oculto);
   h += `<div class="card" style="margin-top:22px"><details><summary>ℹ️ Cómo funciona</summary><p class="muted">El ordenador de casa mira el wifi cada 2 minutos y lo apunta aquí. Toca cualquier aparato para ponerle nombre y sala.</p>
-    <p class="muted">Ahora la app <b>mira</b>: qué está encendido, el tóner de la HP, qué se ve en las teles y la impresora 3D. Para <b>encender y apagar</b> enchufes o ver las cámaras hace falta conectar tu cuenta de Xiaomi, Tuya o Ezviz (lo haces tú, una vez).</p>
+    <p class="muted">La app <b>mira</b> qué está encendido, el tóner de la HP y la impresora 3D, y <b>maneja las teles</b> (pausa, volumen, parar). Las órdenes las hace el PC: tardan unos segundos y solo funcionan con el PC encendido. Para <b>encender y apagar</b> enchufes o ver las cámaras hace falta conectar tu cuenta de Xiaomi, Tuya o Ezviz (lo haces tú, una vez).</p>
     ${ocultos.length ? `<p class="muted">${ocultos.length} aparato(s) ocultos. <a href="#" onclick="mostrarOcultos();return false">Volver a mostrarlos</a></p>` : ''}
     <p class="muted">Versión ${APP_VERSION} · <a href="#" onclick="cambiarClave();return false">cambiar clave</a></p></details></div>`;
-  $('#app').innerHTML = h;
+  $('#casa').innerHTML = h;
 }
 
 function fila(id, a, sub) {
@@ -191,6 +232,127 @@ function guardarNombre(id, o) {
   if (db && FAM) docRef().set({ nombres: { [id]: o } }, { merge: true }).catch(err => alert('No se pudo guardar: ' + err.message));
 }
 function mostrarOcultos() { Object.keys(C.nombres).filter(oculto).forEach(id => guardarNombre(id, Object.assign({}, C.nombres[id], { oculto: false }))); }
+// ── Teles: la orden se apunta en la nube y el PC la hace en unos segundos ──
+function orden(aparato, accion) {
+  if (!db || !FAM) return toast('Sin conexión');
+  const id = nuevoId('o'); ordenPend = id;
+  docRef().set({ ordenes: { [id]: { aparato, accion, t: new Date().toISOString() } } }, { merge: true });
+  toast(C.pc && (Date.now() - new Date(C.pc.visto)) < 8 * 60e3 ? 'Enviado… (unos segundos)' : '💤 El PC está apagado: la orden se hará cuando se encienda');
+}
+let ordenPend = null;
+
+// ── Lista de la compra ──
+function pintarCompra() {
+  const L = Object.values(C.compra || {}).filter(x => x && x.texto).sort((a, b) => (a.hecho - b.hecho) || (a.t < b.t ? -1 : 1));
+  const pend = L.filter(x => !x.hecho);
+  $('#compra').innerHTML = `<h2>🛒 Lista de la compra</h2>
+    <form class="card nueva" onsubmit="anadirCompra(event)"><input name="t" placeholder="Leche, pan, filamento…" autocomplete="off" enterkeyhint="done"><button class="btn">Añadir</button></form>
+    <div class="card">${L.length ? L.map(x => `<div class="item${x.hecho ? ' hecho' : ''}"><button class="caja" onclick="marcarCompra('${x.id}')">${x.hecho ? '✓' : ''}</button><div class="txt">${esc(x.texto)}</div></div>`).join('') : '<p class="muted" style="margin:0">La lista está vacía. Lo que apuntes aquí lo ve toda la familia.</p>'}</div>
+    ${pend.length ? `<a class="btn ancho" style="background:#25d366" href="https://wa.me/?text=${encodeURIComponent('🛒 Lista de la compra:\n' + pend.map(x => '• ' + x.texto).join('\n'))}" target="_blank" rel="noopener">💬 Enviar la lista por WhatsApp</a>` : ''}
+    ${L.some(x => x.hecho) ? `<button class="btn sec ancho" onclick="limpiarCompra()">🧹 Quitar lo ya comprado</button>` : ''}`;
+}
+function anadirCompra(e) {
+  e.preventDefault(); const t = e.target.t.value.trim(); if (!t) return;
+  const x = { id: nuevoId('c'), texto: t, hecho: false, t: new Date().toISOString() };
+  guardarEn('compra', x); e.target.t.value = ''; setTimeout(() => document.querySelector('#compra input').focus(), 50);
+}
+function marcarCompra(id) { guardarEn('compra', Object.assign({}, C.compra[id], { hecho: !C.compra[id].hecho })); }
+function limpiarCompra() { Object.values(C.compra).filter(x => x.hecho).forEach(x => borrarDe('compra', x.id)); }
+
+// ── Tareas de casa que se repiten ──
+const TIPICAS = [['Limpiar el filtro de la campana', 60], ['Limpiar el filtro de la lavadora', 30], ['Probar los detectores de humo', 180],
+  ['Descalcificar la cafetera', 60], ['Limpiar el filtro del aire acondicionado', 90], ['Limpiar la impresora 3D (cama y boquilla)', 14], ['Cambiar las sábanas', 7]];
+const diasPara = t => { if (!t.ultima) return 0; return Math.ceil((new Date(t.ultima).getTime() + (+t.cada || 0) * 864e5 - Date.now()) / 864e5); };
+function pintarTareas() {
+  const L = Object.values(C.tareas || {}).filter(x => x && x.texto).sort((a, b) => diasPara(a) - diasPara(b));
+  $('#tareas').innerHTML = `<h2>📋 Tareas de casa</h2>
+    <p class="muted" style="margin:0 4px 10px">Cosas que hay que hacer cada cierto tiempo. Si activas los avisos, cada mañana te recuerda las que tocan.</p>
+    <div class="card">${L.length ? L.map(t => { const d = diasPara(t); return `<div class="item"><div class="txt" onclick="editarTarea('${t.id}')" style="cursor:pointer"><b>${esc(t.texto)}</b><br><span class="muted">cada ${t.cada} días · ${d <= 0 ? '<span class="toca">toca ya</span>' : 'dentro de ' + d + ' día' + (d > 1 ? 's' : '')}${t.ultima ? ' · última: ' + new Date(t.ultima).toLocaleDateString('es-ES') : ''}</span></div><button class="btn peq${d <= 0 ? '' : ' sec'}" onclick="hechaTarea('${t.id}')">✅ Hecho</button></div>`; }).join('') : '<p class="muted" style="margin:0">Aún no hay tareas.</p>'}</div>
+    <button class="btn ancho" onclick="editarTarea()">➕ Nueva tarea</button>
+    ${L.length < 3 ? `<button class="btn sec ancho" onclick="tareasTipicas()">✨ Añadir tareas típicas de casa</button>` : ''}`;
+}
+function hechaTarea(id) { guardarEn('tareas', Object.assign({}, C.tareas[id], { ultima: new Date().toISOString().slice(0, 10) })); toast('¡Hecho! 👍'); }
+function tareasTipicas() { TIPICAS.forEach(([texto, cada]) => { if (!Object.values(C.tareas).some(t => t.texto === texto)) guardarEn('tareas', { id: nuevoId('t'), texto, cada, ultima: new Date().toISOString().slice(0, 10) }); }); toast('Añadidas: empiezan a contar desde hoy. Toca una para cambiarla.'); }
+function editarTarea(id) {
+  const t = id ? C.tareas[id] : { id: nuevoId('t'), texto: '', cada: 30, ultima: '' };
+  const v = document.createElement('div'); v.className = 'velo';
+  v.innerHTML = `<form class="hoja"><h3>${id ? 'Editar tarea' : 'Nueva tarea'}</h3>
+    <label>Qué hay que hacer</label><input name="texto" value="${esc(t.texto)}" placeholder="Limpiar el filtro de…" required>
+    <label>Cada cuántos días</label><input name="cada" type="number" min="1" inputmode="numeric" value="${+t.cada || 30}">
+    <label>Última vez (vacío si nunca)</label><input name="ultima" type="date" value="${esc(t.ultima || '')}">
+    <button class="btn ancho">Guardar</button>${id ? '<button type="button" class="btn sec ancho" data-b>🗑️ Borrar tarea</button>' : ''}<button type="button" class="btn sec ancho" data-c>Cerrar</button></form>`;
+  document.body.appendChild(v);
+  const f = v.querySelector('form');
+  v.onclick = e => { if (e.target === v) v.remove(); };
+  f.querySelector('[data-c]').onclick = () => v.remove();
+  if (id) f.querySelector('[data-b]').onclick = () => { if (confirm('¿Borrar esta tarea?')) { borrarDe('tareas', id); v.remove(); } };
+  f.onsubmit = e => { e.preventDefault(); guardarEn('tareas', { id: t.id, texto: f.texto.value.trim(), cada: Math.max(1, +f.cada.value || 30), ultima: f.ultima.value }); v.remove(); };
+}
+
+// ── Avisos al móvil + historial ──
+const MI_SUB = () => { try { return localStorage.getItem('micasa_sub'); } catch (e) { return null; } };
+const esIOS = /iPhone|iPad|iPod/.test(navigator.userAgent), instalada = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+function pintarAvisos() {
+  const sid = MI_SUB(), activo = sid && C.suscripciones && C.suscripciones[sid] && typeof Notification !== 'undefined' && Notification.permission === 'granted';
+  const subs = Object.values(C.suscripciones || {});
+  let h = `<h2>🔔 Avisos en el móvil</h2><div class="card">`;
+  if (activo) h += `<b>✅ Este móvil recibe avisos</b><p class="muted" style="margin:6px 0 0">Te avisa de: impresora 3D terminada, cámara desconectada, internet que vuelve tras un corte, aparato nuevo en el wifi, poco tóner y las tareas del día.</p>
+    <button class="btn sec ancho" onclick="probarAviso()">📨 Mandar un aviso de prueba</button><button class="btn sec ancho" onclick="quitarAvisos()">🔕 Dejar de recibir avisos aquí</button>`;
+  else if (esIOS && !instalada) h += `<b>Primero, pon la app en la pantalla de inicio</b><p class="muted" style="margin:6px 0 0">En el iPhone los avisos solo funcionan con la app instalada: en Safari toca <b>Compartir</b> (el cuadrado con la flecha) → <b>Añadir a pantalla de inicio</b>. Luego ábrela desde el icono y vuelve aquí.</p>`;
+  else if (!('PushManager' in window)) h += `<b>Este navegador no permite avisos</b><p class="muted" style="margin:6px 0 0">Prueba en Safari (iPhone, con la app en la pantalla de inicio) o en Chrome.</p>`;
+  else h += `<b>Recibe avisos aunque la app esté cerrada</b><p class="muted" style="margin:6px 0 0">Impresora 3D terminada, cámara desconectada, internet que vuelve, aparato nuevo en el wifi, poco tóner y las tareas del día.</p><button class="btn ancho" onclick="activarAvisos()">🔔 Activar avisos en este móvil</button>`;
+  h += `${subs.length ? `<p class="muted" style="margin:10px 0 0">Móviles con avisos: ${subs.map(x => esc(x.nombre)).join(', ')}</p>` : ''}</div>`;
+  const cortes = ((C.internet || {}).cortes || []).filter(c => Date.now() - new Date(c.desde) < 30 * 864e5);
+  h += `<h2>🌐 Internet (últimos 30 días)</h2><div class="card">${cortes.length ? `<b>${cortes.length} corte${cortes.length > 1 ? 's' : ''}</b> · ${cortes.reduce((s, c) => s + c.min, 0)} min sin internet en total
+    ${cortes.slice().reverse().slice(0, 10).map(c => `<div class="muted">· ${hora(c.desde)} — ${c.min} min</div>`).join('')}` : '✅ Sin cortes apuntados.'}<p class="muted" style="margin:6px 0 0">Útil para reclamar a la compañía si se corta a menudo.</p></div>`;
+  const ev = (C.eventos || []).slice().reverse();
+  h += `<h2>🕑 Lo último que ha pasado</h2><div class="card">${ev.length ? ev.slice(0, 40).map(e => `<div class="ev"><span>${e.ico}</span><div>${esc(e.texto)}<div class="muted">${hora(e.t)}</div></div></div>`).join('') : '<p class="muted" style="margin:0">Aún no ha pasado nada.</p>'}</div>`;
+  $('#avisos').innerHTML = h;
+}
+const u8 = b => { const s = atob((b + '='.repeat((4 - b.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(s, c => c.charCodeAt(0)); };
+async function activarAvisos() {
+  try {
+    if (!db || !FAM) return toast('Sin conexión');
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') return toast('Sin permiso para avisos. Puedes darlo en Ajustes → Notificaciones.');
+    const reg = await navigator.serviceWorker.ready;
+    const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: u8(VAPID) });
+    const j = sub.toJSON(), hash = [...new Uint8Array(await crypto.subtle.digest('SHA-1', new TextEncoder().encode(j.endpoint)))].map(x => x.toString(16).padStart(2, '0')).join('');
+    const sid = 's' + hash.slice(0, 12);
+    const nombre = prompt('¿De quién es este móvil? (para saber a quién llegan los avisos)', esIOS ? 'iPhone' : 'Móvil') || 'Móvil';
+    await docRef().set({ suscripciones: { [sid]: { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, nombre, alta: new Date().toISOString() } } }, { merge: true });
+    try { localStorage.setItem('micasa_sub', sid); } catch (e) {}
+    toast('🔔 Avisos activados'); pintarAvisos();
+  } catch (e) { alert('No se pudieron activar los avisos: ' + (e.message || e)); }
+}
+function probarAviso() { const id = nuevoId('o'); ordenPend = id; docRef().set({ ordenes: { [id]: { accion: 'probar', sub: MI_SUB(), t: new Date().toISOString() } } }, { merge: true }); toast('Pedido al PC… llegará en unos segundos'); }
+async function quitarAvisos() {
+  const sid = MI_SUB();
+  try { const reg = await navigator.serviceWorker.ready; const s = await reg.pushManager.getSubscription(); if (s) await s.unsubscribe(); } catch (e) {}
+  if (sid) borrarDe('suscripciones', sid);
+  try { localStorage.removeItem('micasa_sub'); } catch (e) {}
+  toast('🔕 Avisos desactivados en este móvil');
+}
+
+// ── Guardar en la nube (cada elemento por separado) ──
+function guardarEn(k, obj) {
+  C[k] = Object.assign({}, C[k], { [obj.id]: obj }); copia(); pintar();
+  if (db && FAM) docRef().set({ [k]: { [obj.id]: obj } }, { merge: true }).catch(err => toast('No se pudo guardar: ' + err.message));
+}
+function borrarDe(k, id) {
+  const c = Object.assign({}, C[k]); delete c[id]; C[k] = c; copia(); pintar();
+  if (db && FAM) docRef().update({ [k + '.' + id]: firebase.firestore.FieldValue.delete() }).catch(err => toast('No se pudo borrar: ' + err.message));
+}
+
+// ── Pestañas ──
+function ir(t) {
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+  document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === t)); scrollTo(0, 0);
+  try { localStorage.setItem('micasa_tab', t); } catch (e) {}
+}
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => ir(b.dataset.t));
+{ const h = location.hash.slice(1), g = (() => { try { return localStorage.getItem('micasa_tab'); } catch (e) { return null; } })(); const t = document.getElementById(h) ? h : g; if (t && document.getElementById(t)) ir(t); if (h) history.replaceState(null, '', location.pathname); }
+
 const copia = () => { try { localStorage.setItem('micasa_copia', JSON.stringify(C)); } catch (e) {} };
 
 // ══ Nube: la misma clave familiar que el calendario y la app de la impresora ══
@@ -244,7 +406,12 @@ function cambiarClave() { if (confirm('¿Olvidar la clave en este móvil y escri
 
 function escuchar() {
   if (!db || !FAM) { $('#estado').textContent = 'sin nube'; return; }
-  docRef().onSnapshot(s => { const d = s.data() || {}; C = { aparatos: d.aparatos || {}, pc: d.pc || null, nombres: d.nombres || {} }; copia(); pintar(); },
+  docRef().onSnapshot(s => {
+    const d = s.data() || {};
+    C = { aparatos: d.aparatos || {}, pc: d.pc || null, nombres: d.nombres || {}, compra: d.compra || {}, tareas: d.tareas || {}, eventos: d.eventos || [], internet: d.internet || {}, suscripciones: d.suscripciones || {}, ultimaOrden: d.ultimaOrden || null };
+    if (ordenPend && C.ultimaOrden && C.ultimaOrden.id === ordenPend) { toast('📺 ' + C.ultimaOrden.texto); ordenPend = null; }
+    copia(); pintar();
+  },
     err => { $('#estado').textContent = 'error de nube'; console.warn(err); });
   db.doc(famDoc(FAM, 'impresora-3d')).onSnapshot(s => { const d = s.data() || {}; I3D = { envivo: d.envivo || null, impresiones: d.impresiones || {} }; pintar(); }, () => {});
 }
