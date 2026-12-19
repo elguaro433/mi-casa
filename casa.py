@@ -35,10 +35,10 @@ def _val(v):
     if isinstance(v, dict): return {'mapValue': {'fields': {k: _val(x) for k, x in v.items()}}}
     if isinstance(v, (list, tuple)): return {'arrayValue': {'values': [_val(x) for x in v]}}
     return {'stringValue': str(v)}
-def nube(metodo='GET', cuerpo=None, mascaras=()):
+def nube(metodo='GET', cuerpo=None, mascaras=(), doc='mi-casa'):
     fam = open(FAM_ARCHIVO, encoding='utf-8').read().strip()
     q = '&'.join('updateMask.fieldPaths=' + urllib.parse.quote(m) for m in mascaras)
-    req = urllib.request.Request(NUBE % fam + ('?' + q if q else ''), data=json.dumps(cuerpo).encode() if cuerpo is not None else None,
+    req = urllib.request.Request((NUBE % fam).rsplit('/', 1)[0] + '/' + doc + ('?' + q if q else ''), data=json.dumps(cuerpo).encode() if cuerpo is not None else None,
                                  method=metodo, headers={'Content-Type': 'application/json'})
     with urllib.request.urlopen(req, timeout=20) as r: return json.load(r)
 
@@ -106,6 +106,7 @@ def clasificar(ip, mac, fab, host, pts, router):
     if 'amazon' in f: return 'altavoz', '🗣️', 'Alexa'
     if 6668 in pts: return 'enchufe', '💡', 'Aparato Tuya (enchufe o luz)'
     if 'espressif' in f: return 'inteligente', '💡', 'Aparato inteligente'
+    if 'sony interactive' in f: return 'consola', '🎮', 'PlayStation'
     if 'nintendo' in f: return 'consola', '🎮', 'Nintendo Switch'
     if 'xiaomi' in f and 80 in pts: return 'red', '📶', 'Repetidor wifi Xiaomi'
     if int(mac.split(':')[0], 16) & 2: return 'movil', '📱', 'Móvil, tablet u ordenador'
@@ -198,6 +199,40 @@ def cargar_estado():
     except (OSError, ValueError): return {}
 def guardar_estado(e): json.dump(e, open(ESTADO, 'w', encoding='utf-8'), ensure_ascii=False)
 
+# ── Estadísticas (19/12/2026): minutos de cada aparato por día, en el documento «mi-casa-datos» ──
+# Los móviles NO se cuentan a propósito: dirían quién está en casa, y eso lo tiene que decidir la familia.
+DATOS = os.path.join(AQUI, 'estadisticas.json')   # fuera de git
+CUENTA, CERROJO = {}, threading.Lock()
+def contar(que):
+    with CERROJO: CUENTA[que] = CUENTA.get(que, 0) + 1
+def cargar_datos():
+    try: return json.load(open(DATOS, encoding='utf-8'))
+    except (OSError, ValueError): return {'dias': {}}
+def sumar(d, k, n): d[k] = round(d.get(k, 0) + n, 1)
+def estadisticas(d, est, datos):
+    """Suma esta vuelta al día de hoy. Solo se sabe lo que pasa con el PC encendido."""
+    ahora = time.time(); paso = (ahora - float(est.get('datosT') or 0)) / 60; est['datosT'] = ahora
+    if not 0 < paso <= 6: paso = 2   # primera vuelta o PC recién despierto
+    dia = datos['dias'].setdefault(time.strftime('%Y-%m-%d'), {})
+    sumar(dia, 'pc', paso)
+    ms = d['pc']['internetMs']
+    if ms >= 0: sumar(dia, 'netOk', paso); sumar(dia, 'netMs', ms); sumar(dia, 'netN', 1)
+    else: sumar(dia, 'netNo', paso)
+    for k, a in d['aparatos'].items():
+        if a.get('tipo') == 'movil' or not a.get('encendido'): continue
+        sumar(dia.setdefault('on', {}), k, paso)
+        app = (a.get('tele') or {}).get('app')
+        if app: sumar(dia.setdefault('ve', {}), k, paso); sumar(dia.setdefault('apps', {}), app[:40], paso)
+    with CERROJO: cuenta = dict(CUENTA); CUENTA.clear()
+    for k, n in cuenta.items(): sumar(dia, k, n)
+    for v in sorted(datos['dias'])[:-60]: del datos['dias'][v]
+    tmp = DATOS + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f: json.dump(datos, f, ensure_ascii=False)
+    os.replace(tmp, DATOS)   # si se apaga a mitad de escribir, no se pierde lo anterior
+    if ahora - float(est.get('datosSubida') or 0) >= 600:   # a la nube cada 10 min, para no gastar cupo
+        nube('PATCH', {'fields': {'dias': _val(datos['dias']), 'visto': _val(time.strftime('%Y-%m-%dT%H:%M:%S'))}}, ('dias', 'visto'), doc='mi-casa-datos')
+        est['datosSubida'] = ahora
+
 # ── Notificaciones ──
 def avisar(doc, titulo, texto, url='./', etiqueta=None, solo=None):
     """Manda la notificación a todos los móviles apuntados (o solo a uno). Borra los que ya no existen."""
@@ -213,6 +248,7 @@ def avisar(doc, titulo, texto, url='./', etiqueta=None, solo=None):
             except Exception as ex: c = 'error: %r' % ex
             if isinstance(c, int) and c < 500 and c != 0: break
             if intento == 1: time.sleep(3)
+        contar('avisosOk' if c in (200, 201, 202) else 'avisosNo')
         if c in (200, 201, 202): ok += 1
         elif c in (404, 410):
             try: nube('PATCH', {'fields': {}}, ('suscripciones.' + sid,)); log('Móvil dado de baja de los avisos: ' + sub.get('nombre', sid))
@@ -338,6 +374,7 @@ def atender_ordenes(previos):
                         nube('PATCH', {'fields': {'aparatos': _val({o['aparato']: a})}}, ('aparatos.`%s`' % o['aparato'],))   # con comillas: si el id empieza por número, Firestore lo rechaza sin ellas
                 else: res = 'ese aparato no se puede manejar'
         except Exception as ex: res = 'no se pudo: %s' % ex
+        contar('ordenesNo' if res.startswith(('no ', 'ese ')) else 'ordenesOk')
         log('Orden %s: %s → %s' % (o.get('accion'), o.get('aparato', ''), res))
         try: nube('PATCH', {'fields': {'ultimaOrden': _val({'id': oid, 'texto': res, 't': time.strftime('%Y-%m-%dT%H:%M:%S')})}}, ('ordenes.' + oid, 'ultimaOrden'))
         except Exception as ex: log('No pude responder a la orden: %r' % ex)
@@ -390,6 +427,7 @@ def completar(aparatos, doc):
     for k in [k for k, a in aparatos.items() if not a.get('encendido') and a.get('tipo') in ('movil', 'otro') and not (nombres.get(k) or {}).get('nombre') and (a.get('visto') or '9') < limite]: del aparatos[k]
 
 ULTIMO_DOC = {}
+DATOS_HOY = cargar_datos()
 def una_vuelta(previos, est):
     global ULTIMO_DOC
     d = vuelta(previos)
@@ -411,6 +449,8 @@ def una_vuelta(previos, est):
         pend = []
     for ico, texto, titulo, url in pend:
         log('Aviso: ' + texto); avisar(doc, ico + ' ' + titulo, texto, url)
+    try: estadisticas(d, est, DATOS_HOY)
+    except Exception as ex: log('Estadísticas: %r' % ex)
     guardar_estado(est)
     return d
 

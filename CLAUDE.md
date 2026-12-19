@@ -48,11 +48,16 @@ La app también **lee** otros documentos:
 - `appdata/calendario-eventos`: campo `eventos`; no se enseña lo `privado` ni lo `soloElibel`.
 - `appdata/impresora-3d`: `envivo` e `impresiones`.
 
+### `appdata/mi-casa-datos` (estadísticas, desde el 19/12/2026)
+- `dias.<AAAA-MM-DD>` lo escribe el PC cada 10 min (60 días): `pc, netOk, netNo` (minutos), `netMs/netN` (media), `on.<id>` (minutos conectado), `ve.<id>` y `apps.<nombre>` (minutos viendo la tele), `avisosOk/No`, `ordenesOk/No`. Copia local: `estadisticas.json` (fuera de git).
+- `uso.<AAAA-MM-DD>.<pestaña o acción>` lo suma la app, sin decir qué móvil. La app solo lee este documento al abrir 📊 Datos.
+- **Los móviles no se cuentan a propósito** (diría quién está en casa).
+
 ## Archivos
 
 | Archivo | Para qué |
 |---|---|
-| `index.html` | La app entera (HTML+CSS+JS, sin compilar). Pestañas: 🏠 Casa · 🛒 Compra · 📋 Tareas · 🔔 Avisos. Lleva `APP_VERSION` |
+| `index.html` | La app entera (HTML+CSS+JS, sin compilar). Pestañas: 🏠 Casa · 🛒 Compra · 📋 Tareas · 🔔 Avisos · 📊 Datos. Lleva `APP_VERSION` |
 | `sw.js` | Service worker «red primero» + manejo de push. **Sube el nombre de `CACHE` (`micasa-N`) en cada publicación** |
 | `manifest.json`, `icon-*.png` | PWA (los iconos se dibujaron con PIL) |
 | `casa.py` | Programa del PC. `python casa.py prueba` = mira sin subir; `una` = mira y sube; sin argumentos = bucle infinito (mutex `MiCasa_vigilante`) |

@@ -4,3 +4,4 @@ __pycache__/
 _prueba*
 .vapid.pem
 estado_local.json
+estadisticas.json*

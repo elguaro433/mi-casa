@@ -57,7 +57,7 @@
   input, select { width: 100%; font: inherit; font-size: 17px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--text); margin: 4px 0 10px; }
   label { font-size: 14px; color: var(--muted); }
   details summary { cursor: pointer; font-weight: 600; }
-  nav { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 10px 14px 0; max-width: 640px; margin: 0 auto; position: sticky; top: 0; z-index: 5; background: var(--bg); padding-bottom: 8px; }
+  nav { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; padding: 10px 14px 0; max-width: 640px; margin: 0 auto; position: sticky; top: 0; z-index: 5; background: var(--bg); padding-bottom: 8px; }
   nav button { border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 12px; padding: 8px 4px; font: inherit; font-size: 13px; font-weight: 600; display: flex; flex-direction: column; align-items: center; gap: 2px; cursor: pointer; }
   nav button .ico { font-size: 20px; }
   nav button.on { background: var(--brand); color: #fff; border-color: var(--brand); }
@@ -86,6 +86,15 @@
   .tiempo .grande { font-size: 40px; line-height: 1; }
   .barras { display: flex; align-items: flex-end; gap: 3px; height: 60px; margin-top: 8px; }
   .barras i { flex: 1; background: var(--brand); border-radius: 3px 3px 0 0; min-height: 2px; }
+  .uso { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; margin: 11px 0; font-size: 15px; }
+  .uso:first-child { margin-top: 0; }
+  .uso > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .uso b { font-variant-numeric: tabular-nums; }
+  .uso .barra { grid-column: 1 / -1; } .uso .barra i { background: var(--brand); border-radius: 99px; }
+  .periodo { display: flex; gap: 8px; margin: 14px 0 12px; } .periodo button { flex: 1; }
+  .ejes { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .chips .chip { min-width: 0; }
+  .chips + .card { margin-top: 12px; }
+  @media (prefers-color-scheme: dark) { .btn:not(.sec), nav button.on, .item.hecho .caja { color: #10261b; } }
   .grupo-n { font-size: 13px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; margin: 4px 0 2px; }
 </style>
 </head>
@@ -99,12 +108,14 @@
   <button data-t="compra"><span class="ico">🛒</span>Compra</button>
   <button data-t="tareas"><span class="ico">📋</span>Tareas</button>
   <button data-t="avisos"><span class="ico">🔔</span>Avisos</button>
+  <button data-t="datos"><span class="ico">📊</span>Datos</button>
 </nav>
 <main>
   <section id="casa" class="on"><p class="muted">Cargando…</p></section>
   <section id="compra"></section>
   <section id="tareas"></section>
   <section id="avisos"></section>
+  <section id="datos"></section>
 </main>
 <div id="toast"></div>
 
@@ -113,7 +124,7 @@
 // y familias/<id>/appdata/impresora-3d (la app de la impresora). Clave familiar: la misma del calendario.
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const APP_VERSION = '1.4';
+const APP_VERSION = '1.5';
 const VAPID = 'BBJK4Mqt-a0rIEX-VSPtNQmbtV4ZwLSOw2efJDFBTfN4-9i1Pmr4sNIvOb5RjEmDPmtS44OIr8s99a2-3BLTHy8';
 const VACIO = { aparatos: {}, pc: null, nombres: {}, compra: {}, tareas: {}, eventos: [], internet: {}, suscripciones: {}, ultimaOrden: null, velocidad: [] };
 let CAL = null, TIEMPO = null;
@@ -151,7 +162,7 @@ function poner(sel, h) {
   c.innerHTML = h; PUESTO[sel] = h;
   c.querySelectorAll('details').forEach(d => { if (ab.includes(d.dataset.k)) d.open = true; });
 }
-function pintar() { pintarCasa(); pintarCompra(); pintarTareas(); pintarAvisos(); }
+function pintar() { pintarCasa(); pintarCompra(); pintarTareas(); pintarAvisos(); pintarDatos(); }
 
 function pintarCasa() {
   const A = C.aparatos || {}, ids = Object.keys(A).filter(id => !oculto(id));
@@ -318,6 +329,7 @@ setInterval(() => { if (TIEMPO && Date.now() - TIEMPO.cargado > 30 * 60e3) { TIE
 function orden(aparato, accion) {
   if (!db || !FAM) return toast('Sin conexión');
   if (!pcVivo()) return toast('💤 El PC está apagado: enciéndelo para manejar la tele');   // antes decía que se haría luego, y no se hacía
+  contarUso('mando');
   const id = nuevoId('o'); ordenPend = id;
   docRef().set({ ordenes: { [id]: { aparato, accion, t: new Date().toISOString() } } }, { merge: true }).catch(e => toast('No se pudo enviar: ' + e.message));
   toast('Enviado… (tarda hasta 15 segundos)');
@@ -339,7 +351,7 @@ function pintarCompra() {
 function anadirCompra(e) {
   e.preventDefault(); const inp = e.target.t, igual = s => s.trim().toLowerCase();
   const cosas = inp.value.split(/,(?!\d)|\n/).map(s => s.trim()).filter(Boolean); if (!cosas.length) return;   // «1,5 litros» no se parte
-  let rep = 0;
+  let rep = 0; contarUso('apuntar');
   cosas.forEach(texto => {
     const ya = Object.values(C.compra || {}).find(x => x && x.texto && igual(x.texto) === igual(texto));
     if (ya && !ya.hecho) { rep++; return; }
@@ -362,7 +374,7 @@ function pintarTareas() {
     <button class="btn ancho" onclick="editarTarea()">➕ Nueva tarea</button>
     ${L.length < 3 ? `<button class="btn sec ancho" onclick="tareasTipicas()">✨ Añadir tareas típicas de casa</button>` : ''}`);
 }
-function hechaTarea(id) { guardarEn('tareas', Object.assign({}, C.tareas[id], { ultima: hoyISO() })); toast('¡Hecho! 👍'); }
+function hechaTarea(id) { guardarEn('tareas', Object.assign({}, C.tareas[id], { ultima: hoyISO() })); toast('¡Hecho! 👍'); contarUso('tarea'); }
 function tareasTipicas() { TIPICAS.forEach(([texto, cada]) => { if (!Object.values(C.tareas).some(t => t.texto === texto)) guardarEn('tareas', { id: nuevoId('t'), texto, cada, ultima: hoyISO() }); }); toast('Añadidas: empiezan a contar desde hoy. Toca una para cambiarla.'); }
 function editarTarea(id) {
   const t = id ? C.tareas[id] : { id: nuevoId('t'), texto: '', cada: 30, ultima: '' };
@@ -383,6 +395,19 @@ function editarTarea(id) {
 // ── Avisos al móvil + historial ──
 const MI_SUB = () => { try { return localStorage.getItem('micasa_sub'); } catch (e) { return null; } };
 const esIOS = /iPhone|iPad|iPod/.test(navigator.userAgent), instalada = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+function tarjetasInternet() {
+  let h = '';
+  const cortes = ((C.internet || {}).cortes || []).filter(c => Date.now() - new Date(c.desde) < 30 * 864e5);
+  h += `<h2>🌐 Internet (últimos 30 días)</h2><div class="card">${cortes.length ? `<b>${cortes.length} corte${cortes.length > 1 ? 's' : ''}</b> · ${cortes.reduce((s, c) => s + c.min, 0)} min sin internet en total
+    ${cortes.slice().reverse().slice(0, 10).map(c => `<div class="muted">· ${hora(c.desde)} — ${c.min} min</div>`).join('')}` : '✅ Sin cortes apuntados.'}<p class="muted" style="margin:6px 0 0">Útil para reclamar a la compañía si se corta a menudo.</p></div>`;
+  const vel = (C.velocidad || []).slice(-30);
+  if (vel.length) {
+    const u = vel[vel.length - 1], max = Math.max(...vel.map(v => v.bajada), 1);
+    h += `<h2>🚀 Velocidad de internet</h2><div class="card"><b style="font-size:20px">⬇️ ${u.bajada} Mbps · ⬆️ ${u.subida} Mbps</b><div class="muted">Medida ${hace(u.t)} · respuesta ${u.ping} ms · se mide una vez al día</div>
+      ${vel.length > 1 ? `<div class="barras">${vel.map(v => `<i style="height:${Math.max(3, v.bajada / max * 100)}%" title="${v.bajada} Mbps"></i>`).join('')}</div><div class="muted">Bajada de los últimos ${vel.length} días (media ${Math.round(vel.reduce((s, v) => s + v.bajada, 0) / vel.length)} Mbps)</div>` : ''}</div>`;
+  }
+  return h;
+}
 function pintarAvisos() {
   const sid = MI_SUB(), activo = sid && C.suscripciones && C.suscripciones[sid] && typeof Notification !== 'undefined' && Notification.permission === 'granted';
   const subs = Object.values(C.suscripciones || {});
@@ -393,15 +418,6 @@ function pintarAvisos() {
   else if (!('PushManager' in window)) h += `<b>Este navegador no permite avisos</b><p class="muted" style="margin:6px 0 0">Prueba en Safari (iPhone, con la app en la pantalla de inicio) o en Chrome.</p>`;
   else h += `<b>Recibe avisos aunque la app esté cerrada</b><p class="muted" style="margin:6px 0 0">Impresora 3D terminada, cámara desconectada, internet que vuelve, aparato nuevo en el wifi, poco tóner y las tareas del día.</p><button class="btn ancho" onclick="activarAvisos()">🔔 Activar avisos en este móvil</button>`;
   h += `${subs.length ? `<p class="muted" style="margin:10px 0 0">Móviles con avisos: ${subs.map(x => esc(x.nombre)).join(', ')}</p>` : ''}</div>`;
-  const cortes = ((C.internet || {}).cortes || []).filter(c => Date.now() - new Date(c.desde) < 30 * 864e5);
-  h += `<h2>🌐 Internet (últimos 30 días)</h2><div class="card">${cortes.length ? `<b>${cortes.length} corte${cortes.length > 1 ? 's' : ''}</b> · ${cortes.reduce((s, c) => s + c.min, 0)} min sin internet en total
-    ${cortes.slice().reverse().slice(0, 10).map(c => `<div class="muted">· ${hora(c.desde)} — ${c.min} min</div>`).join('')}` : '✅ Sin cortes apuntados.'}<p class="muted" style="margin:6px 0 0">Útil para reclamar a la compañía si se corta a menudo.</p></div>`;
-  const vel = (C.velocidad || []).slice(-30);
-  if (vel.length) {
-    const u = vel[vel.length - 1], max = Math.max(...vel.map(v => v.bajada), 1);
-    h += `<h2>🚀 Velocidad de internet</h2><div class="card"><b style="font-size:20px">⬇️ ${u.bajada} Mbps · ⬆️ ${u.subida} Mbps</b><div class="muted">Medida ${hace(u.t)} · respuesta ${u.ping} ms · se mide una vez al día</div>
-      ${vel.length > 1 ? `<div class="barras">${vel.map(v => `<i style="height:${Math.max(3, v.bajada / max * 100)}%" title="${v.bajada} Mbps"></i>`).join('')}</div><div class="muted">Bajada de los últimos ${vel.length} días (media ${Math.round(vel.reduce((s, v) => s + v.bajada, 0) / vel.length)} Mbps)</div>` : ''}</div>`;
-  }
   const ev = (C.eventos || []).slice().reverse();
   h += `<h2>🕑 Lo último que ha pasado</h2><div class="card">${ev.length ? ev.slice(0, 40).map(e => `<div class="ev"><span>${e.ico}</span><div>${esc(e.texto)}<div class="muted">${hora(e.t)}</div></div></div>`).join('') : '<p class="muted" style="margin:0">Aún no ha pasado nada.</p>'}</div>`;
   poner('#avisos', h);
@@ -441,14 +457,83 @@ function borrarDe(k, id) {
   if (db && FAM) docRef().update({ [k + '.' + id]: firebase.firestore.FieldValue.delete() }).catch(err => toast('No se pudo borrar: ' + err.message));
 }
 
+// ── Estadísticas: los aparatos los mide el PC (mi-casa-datos.dias); el uso de la app lo suma cada móvil (mi-casa-datos.uso), sin decir quién ──
+let DATOS = null, PERIODO = 7, usoPend = {}, usoT = null;
+const datosRef = () => db.doc(famDoc(FAM, 'mi-casa-datos'));
+function contarUso(k) { usoPend[k] = (usoPend[k] || 0) + 1; clearTimeout(usoT); usoT = setTimeout(subirUso, 15000); }
+function subirUso() {
+  clearTimeout(usoT); if (!db || !FAM || !Object.keys(usoPend).length) return;
+  const o = {}; Object.entries(usoPend).forEach(([k, n]) => o[k] = firebase.firestore.FieldValue.increment(n)); usoPend = {};
+  datosRef().set({ uso: { [hoyISO()]: o } }, { merge: true }).catch(e => console.warn(e));
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') subirUso(); });
+let datosT = 0;
+async function cargarDatos(forzar) {   // se lee solo al abrir la pestaña (como mucho cada 5 min), para no gastar cupo
+  if (!db || !FAM || (!forzar && Date.now() - datosT < 5 * 60e3)) return;
+  datosT = Date.now();
+  try { DATOS = (await datosRef().get()).data() || {}; } catch (e) { datosT = 0; if (!DATOS) DATOS = { error: true }; }
+  pintarDatos();
+}
+const dur = m => m < 1 ? '0 min' : m < 60 ? Math.round(m) + ' min' : (m / 60).toLocaleString('es-ES', { maximumFractionDigits: m < 600 ? 1 : 0 }) + ' h';
+const nf = (n, d = 0) => n.toLocaleString('es-ES', { maximumFractionDigits: d });
+function pintarDatos() {
+  const dias = []; for (let i = PERIODO - 1; i >= 0; i--) { const d = dHoy(); d.setDate(d.getDate() - i); dias.push(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')); }
+  const D = (DATOS && DATOS.dias) || {}, con = dias.filter(d => D[d]), T = { on: {}, ve: {}, apps: {} };
+  con.forEach(d => Object.entries(D[d]).forEach(([k, v]) => { if (typeof v === 'number') T[k] = (T[k] || 0) + v; else if (T[k]) Object.entries(v).forEach(([a, n]) => T[k][a] = (T[k][a] || 0) + n); }));
+  const A = C.aparatos || {}, nom = id => A[id] ? nombreDe(id, A[id]) : 'Aparato que ya no está';
+  const barras = (l, f) => { const max = Math.max(...l.map(x => x[1]), 1); return l.map(([n, v, t]) => `<div class="uso"><span>${n}</span><b>${t || f(v)}</b><div class="barra"><i style="width:${Math.max(1, v / max * 100)}%"></i></div></div>`).join(''); };
+  const porDia = f => { const v = dias.map(f), max = Math.max(...v, 1); return `<div class="barras">${v.map((x, i) => `<i style="height:${x / max * 100}%;${x ? '' : 'opacity:.2'}" title="${dias[i].slice(8)}/${dias[i].slice(5, 7)}: ${dur(x)}"></i>`).join('')}</div><div class="ejes"><span>${dias[0].slice(8)}/${dias[0].slice(5, 7)}</span><span>hoy</span></div>`; };
+  const caja = t => `<div class="card">${t}</div>`;
+  let h = `<div class="periodo">${[[7, '7 días'], [30, '30 días']].map(([n, t]) => `<button class="btn${PERIODO === n ? '' : ' sec'}" onclick="PERIODO=${n};pintarDatos()">${t}</button>`).join('')}</div>`;
+  if (DATOS && DATOS.error) h += caja('No se pudieron leer las estadísticas. <a href="#" onclick="cargarDatos(true);return false">Probar otra vez</a>');
+  else if (!con.length) h += caja(DATOS ? '<b>Aún no hay datos de los aparatos</b><p class="muted" style="margin:4px 0 0">El PC los va apuntando desde hoy. Vuelve dentro de un rato.</p>' : '<span class="muted">Cargando…</span>');
+
+  // Funcionamiento
+  if (con.length) {
+    const net = (T.netOk || 0) + (T.netNo || 0), av = (T.avisosOk || 0) + (T.avisosNo || 0), or = (T.ordenesOk || 0) + (T.ordenesNo || 0);
+    h += `<h2>⚙️ Cómo funciona todo</h2><div class="chips">
+      <div class="chip"><span>Internet</span><b>${net ? nf(Math.floor((T.netOk || 0) / net * 1000) / 10, 1) + '%' : '—'}</b><span>del tiempo bien</span></div>
+      <div class="chip"><span>Respuesta</span><b>${T.netN ? Math.round(T.netMs / T.netN) : '—'}</b><span>ms de media</span></div>
+      <div class="chip"><span>PC</span><b>${dur((T.pc || 0) / con.length)}</b><span>al día</span></div></div>
+      ${caja(`<div class="muted">🖥️ Horas con el PC encendido</div>${porDia(d => (D[d] || {}).pc || 0)}<p class="muted" style="margin:10px 0 0">Solo se mide con el PC encendido: lo demás no se sabe.${av ? `<br>🔔 Avisos entregados: ${av - (T.avisosNo || 0)} de ${av}.` : ''}${or ? `<br>📺 Órdenes hechas: ${or - (T.ordenesNo || 0)} de ${or}.` : ''}</p>`)}`;
+    const cams = Object.keys(A).filter(id => A[id].tipo === 'camara' && !oculto(id));
+    if (cams.length && T.pc) h += `<h2>📷 Cámaras conectadas</h2>` + caja(barras(cams.map(id => { const p = Math.min(100, (T.on[id] || 0) / T.pc * 100); return [esc(nom(id)), p, nf(Math.floor(p)) + '%']; }).sort((x, y) => x[1] - y[1])) + '<p class="muted" style="margin:6px 0 0">Del tiempo que el PC estuvo mirando.</p>');
+    // Uso de los aparatos
+    const ve = Object.entries(T.ve).sort((x, y) => y[1] - x[1]), apps = Object.entries(T.apps).sort((x, y) => y[1] - x[1]).slice(0, 6);
+    if (ve.length) h += `<h2>📺 Horas de tele</h2>` + caja(barras(ve.map(([id, m]) => [esc(nom(id)), m]), dur) + porDia(d => Object.values((D[d] || {}).ve || {}).reduce((s, n) => s + n, 0)) + `<h3 style="margin:14px 0 8px;font-size:15px">Lo más visto</h3>` + barras(apps.map(([n, m]) => [esc(n), m]), dur));
+    const otros = Object.entries(T.on).filter(([id]) => A[id] && !oculto(id) && !['camara', 'red', 'altavoz', 'tele', 'movil'].includes(A[id].tipo)).sort((x, y) => y[1] - x[1]).slice(0, 10);
+    if (otros.length) h += `<h2>🔌 Tiempo conectados al wifi</h2>` + caja(barras(otros.map(([id, m]) => [A[id].icono + ' ' + esc(nom(id)), m]), dur) + '<p class="muted" style="margin:6px 0 0">Conectado no siempre es en uso: una consola en reposo también cuenta.</p>');
+  }
+
+  // Impresora 3D (de su app)
+  const P = Object.values((I3D && I3D.impresiones) || {}).filter(p => p && p.fecha >= dias[0] && p.fecha <= dias[dias.length - 1]);
+  if (P.length) {
+    const sum = f => P.reduce((s, p) => s + (+f(p) || 0), 0), F = I3D.filamentos || {}, res = P.filter(p => p.ok === 'bien' || p.ok === 'mal'), bien = res.filter(p => p.ok === 'bien').length;
+    const coste = sum(p => { const f = F[p.filId]; return f && +f.peso && +f.precio ? f.precio / f.peso * (+p.gramos || 0) : p.costeSlicer; });
+    h += `<h2>🧊 Impresora 3D</h2><div class="chips"><div class="chip"><span>Impresiones</span><b>${P.length}</b><span>${dur(sum(p => p.horas) * 60)}</span></div>
+      <div class="chip"><span>Filamento</span><b>${nf(sum(p => p.gramos))} g</b><span>${coste.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' })}</span></div>
+      <div class="chip"><span>Salen bien</span><b>${res.length ? Math.round(bien / res.length * 100) + '%' : '—'}</b><span>${res.length ? 'de ' + res.length + ' marcadas' : 'sin marcar'}</span></div></div>`;
+  }
+
+  // Internet
+  h += tarjetasInternet();
+
+  // Uso de la app
+  const U = {}; dias.forEach(d => Object.entries(((DATOS && DATOS.uso) || {})[d] || {}).forEach(([k, n]) => U[k] = (U[k] || 0) + n));
+  const NU = { casa: '🏠 Casa', compra: '🛒 Compra', tareas: '📋 Tareas', avisos: '🔔 Avisos', datos: '📊 Datos', mando: '📺 Mando de la tele', apuntar: '✏️ Apuntar en la compra', tarea: '✅ Tareas hechas' };
+  const u = Object.entries(U).filter(([k]) => NU[k]).sort((x, y) => y[1] - x[1]);
+  if (u.length) h += `<h2>📱 Uso de esta app</h2>` + caja(barras(u.map(([k, n]) => [NU[k], n]), n => nf(n) + (n === 1 ? ' vez' : ' veces')) + '<p class="muted" style="margin:6px 0 0">De toda la familia junta. No se apunta quién.</p>');
+  poner('#datos', h);
+}
+
 // ── Pestañas ──
 function ir(t) {
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
   document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === t)); scrollTo(0, 0);
   try { localStorage.setItem('micasa_tab', t); } catch (e) {}
+  contarUso(t); if (t === 'datos') cargarDatos();
 }
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => ir(b.dataset.t));
-{ const h = location.hash.slice(1), g = (() => { try { return localStorage.getItem('micasa_tab'); } catch (e) { return null; } })(); const t = document.getElementById(h) ? h : g; if (t && document.getElementById(t)) ir(t); if (h) history.replaceState(null, '', location.pathname); }
 
 const copia = () => { try { localStorage.setItem('micasa_copia', JSON.stringify(C)); } catch (e) {} };
 
@@ -511,11 +596,12 @@ function escuchar() {
   },
     err => { $('#estado').textContent = 'error de nube'; console.warn(err); });
   db.doc(famDoc(FAM, 'calendario-eventos')).onSnapshot(s => { CAL = s.data() || {}; pintarCasa(); }, () => {});
-  db.doc(famDoc(FAM, 'impresora-3d')).onSnapshot(s => { const d = s.data() || {}; I3D = { envivo: d.envivo || null, impresiones: d.impresiones || {} }; pintar(); }, () => {});
+  db.doc(famDoc(FAM, 'impresora-3d')).onSnapshot(s => { const d = s.data() || {}; I3D = { envivo: d.envivo || null, impresiones: d.impresiones || {}, filamentos: d.filamentos || {} }; pintar(); }, () => {});
 }
 
 pintar();
-famListo().then(escuchar);
+{ const h = location.hash.slice(1), g = (() => { try { return localStorage.getItem('micasa_tab'); } catch (e) { return null; } })(); const t = document.getElementById(h) ? h : g; if (t && document.getElementById(t)) ir(t); if (h) history.replaceState(null, '', location.pathname); }
+famListo().then(() => { escuchar(); if ($('#datos').classList.contains('on')) cargarDatos(); });
 setInterval(() => { if (document.visibilityState === 'visible') pintar(); }, 60000);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
