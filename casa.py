@@ -3,7 +3,7 @@
 #   pythonw casa.py        → siempre, cada 2 minutos (una sola copia a la vez)
 #   python casa.py una     → una vez, enseña lo que ve y lo sube
 #   python casa.py prueba  → una vez, enseña lo que ve y NO sube nada
-import concurrent.futures as cf, hashlib, ipaddress, json, os, re, socket, struct, subprocess, sys, time, urllib.parse, urllib.request
+import concurrent.futures as cf, hashlib, ipaddress, json, os, re, socket, struct, subprocess, sys, threading, time, urllib.parse, urllib.request
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, AQUI)
@@ -167,9 +167,11 @@ def vuelta(previos):
             aparatos[k] = dict(a, encendido=False)
             for x in ('tele', 'papel'): aparatos[k].pop(x, None)
     # Internet
-    t = time.time()
-    try: socket.create_connection(('8.8.8.8', 53), 3).close(); internet = round((time.time() - t) * 1000)
-    except OSError: internet = -1
+    internet = -1
+    for destino in ('8.8.8.8', '1.1.1.1'):   # dos sitios distintos: que uno no conteste no es un corte
+        t = time.time()
+        try: socket.create_connection((destino, 53), 3).close(); internet = round((time.time() - t) * 1000); break
+        except OSError: pass
     return {'aparatos': aparatos, 'pc': {'visto': ahora, 'internetMs': internet, 'tarda': round(time.time() - t0)}}
 
 def py(v):
@@ -205,13 +207,20 @@ def avisar(doc, titulo, texto, url='./', etiqueta=None, solo=None):
     ok = 0
     for sid, sub in subs.items():
         if solo and sid != solo: continue
-        c = push.enviar(sub, titulo, texto, url, etiqueta)
+        c = None
+        for intento in (1, 2):   # un móvil con datos raros no debe parar los avisos de los demás
+            try: c = push.enviar(sub, titulo, texto, url, etiqueta)
+            except Exception as ex: c = 'error: %r' % ex
+            if isinstance(c, int) and c < 500 and c != 0: break
+            if intento == 1: time.sleep(3)
         if c in (200, 201, 202): ok += 1
         elif c in (404, 410):
-            nube('PATCH', {'fields': {}}, ('suscripciones.' + sid,)); log('Móvil dado de baja de los avisos: ' + sub.get('nombre', sid))
+            try: nube('PATCH', {'fields': {}}, ('suscripciones.' + sid,)); log('Móvil dado de baja de los avisos: ' + sub.get('nombre', sid))
+            except Exception as ex: log('No pude dar de baja un móvil: %r' % ex)
         else: log('Aviso no entregado (%s) a %s' % (c, sub.get('nombre', sid)))
     return ok
 
+CAM_VUELTAS = 5   # unos 10 min sin verse. Con 2 vueltas casi todo eran falsas alarmas (19/12/2026)
 IMP3D = 'https://elguaro433.github.io/impresora-3d/'
 def nombre(doc, k, a): return ((doc.get('nombres') or {}).get(k) or {}).get('nombre') or a.get('sugerido', 'Aparato')
 
@@ -224,18 +233,28 @@ def revisar_eventos(d, doc, est):
     if conocidos:
         for k, a in A.items():
             if k not in conocidos and a.get('encendido'):
-                ev.append(('🆕', 'Se conectó un aparato nuevo al wifi: %s (%s, %s)' % (a['sugerido'], a.get('fabricante') or 'fabricante desconocido', a['ip']), 'Aparato nuevo en el wifi', './'))
+                if a.get('tipo') == 'movil': t = 'Se conectó un móvil, tablet u ordenador nuevo (%s). Puede ser uno vuestro: a veces cambian de dirección.' % a['ip']
+                else: t = 'Se conectó un aparato nuevo al wifi: %s (%s, %s)' % (a['sugerido'], a.get('fabricante') or 'fabricante desconocido', a['ip'])
+                ev.append(('🆕', t, 'Aparato nuevo en el wifi', './'))
     est['conocidos'] = sorted(conocidos | set(A))
-    # Cámaras: avisar si llevan 2 vueltas (unos 4 min) sin verse, y cuando vuelven
+    # Al encender el PC (o al despertar) el wifi aún no contesta bien: las primeras vueltas no cuentan como caída,
+    # y un corte de internet a medias no se apunta (lo que estuvo parado fue el PC, no internet)
+    if time.time() - float(est.get('ultimaVuelta') or 0) > 600: est['gracia'] = 3; est.pop('corte', None)
+    est['ultimaVuelta'] = time.time()
+    gracia = est.get('gracia') or 0
+    if gracia: est['gracia'] = gracia - 1
+    # Cámaras: avisar si llevan CAM_VUELTAS sin verse, y cuando vuelven
     caidas = est.setdefault('camaras', {})
     for k, a in A.items():
         if a.get('tipo') != 'camara': continue
         n = nombre(doc, k, a)
         if not a.get('encendido'):
-            caidas[k] = caidas.get(k, 0) + 1
-            if caidas[k] == 2: ev.append(('📷', '%s se ha desconectado.' % n, 'Cámara desconectada', './'))
+            if not gracia: caidas[k] = caidas.get(k, 0) + 1
+            a['caida'] = caidas.get(k, 0) >= CAM_VUELTAS
+            if caidas.get(k) == CAM_VUELTAS and not gracia: ev.append(('📷', '%s se ha desconectado.' % n, 'Cámara desconectada', './'))
         else:
-            if caidas.get(k, 0) >= 2: ev.append(('📷', '%s vuelve a funcionar.' % n, 'Cámara conectada otra vez', './'))
+            a['caida'] = False
+            if caidas.get(k, 0) >= CAM_VUELTAS: ev.append(('📷', '%s vuelve a funcionar.' % n, 'Cámara conectada otra vez', './'))
             caidas[k] = 0
     # Internet: apuntar cortes y avisar cuando vuelve
     ms = d['pc']['internetMs']
@@ -260,9 +279,9 @@ def revisar_eventos(d, doc, est):
         for p in (imp.get('impresiones') or {}).values():
             if p.get('ok') or not p.get('inicio') or p['id'] in hechos: continue
             fin = time.mktime(time.strptime(p['inicio'], '%Y-%m-%dT%H:%M')) + float(p.get('horas') or 0) * 3600
-            if fin <= time.time() < fin + 3 * 3600:
+            if fin <= time.time() < fin + 12 * 3600:   # 12 h: si acabó de noche con el PC apagado, avisa por la mañana
                 hechos.add(p['id']); ev.append(('🧊', 'La impresora 3D debería haber terminado: %s. ¿Qué tal salió?' % p.get('nombre', ''), 'Impresora 3D terminada', IMP3D))
-            elif time.time() >= fin + 3 * 3600: hechos.add(p['id'])   # antiguas: no avisar
+            elif time.time() >= fin + 12 * 3600: hechos.add(p['id'])   # antiguas: no avisar
         est['avisos3d'] = sorted(hechos)[-200:]
     except Exception as ex: log('Sin datos de la impresora 3D: %r' % ex)
     return ev
@@ -316,7 +335,7 @@ def atender_ordenes(previos):
                     st = cast.estado(a['ip'])
                     if st is not None:
                         a['tele'] = st
-                        nube('PATCH', {'fields': {'aparatos': _val({o['aparato']: a})}}, ('aparatos.' + o['aparato'],))
+                        nube('PATCH', {'fields': {'aparatos': _val({o['aparato']: a})}}, ('aparatos.`%s`' % o['aparato'],))   # con comillas: si el id empieza por número, Firestore lo rechaza sin ellas
                 else: res = 'ese aparato no se puede manejar'
         except Exception as ex: res = 'no se pudo: %s' % ex
         log('Orden %s: %s → %s' % (o.get('accion'), o.get('aparato', ''), res))
@@ -362,12 +381,21 @@ def copia_semanal(est):
         log('Copia de seguridad: %d apps en %s' % (len(nombres), carpeta))
     except Exception as ex: log('Copia de seguridad fallida: %r' % ex)
 
+def completar(aparatos, doc):
+    """Añade los aparatos que estaban en la nube y no se ven (si el PC arrancó sin wifi se perdían de la lista),
+    y quita los móviles y desconocidos sin nombre que llevan más de 30 días sin aparecer."""
+    for k, a in (doc.get('aparatos') or {}).items():
+        if k not in aparatos and isinstance(a, dict): aparatos[k] = {x: y for x, y in dict(a, encendido=False).items() if x not in ('tele', 'papel')}
+    limite, nombres = time.strftime('%Y-%m-%dT%H:%M:%S', time.localtime(time.time() - 30 * 86400)), doc.get('nombres') or {}
+    for k in [k for k, a in aparatos.items() if not a.get('encendido') and a.get('tipo') in ('movil', 'otro') and not (nombres.get(k) or {}).get('nombre') and (a.get('visto') or '9') < limite]: del aparatos[k]
+
 ULTIMO_DOC = {}
 def una_vuelta(previos, est):
     global ULTIMO_DOC
     d = vuelta(previos)
     try: doc = ULTIMO_DOC = leer()
     except Exception: doc = ULTIMO_DOC   # sin internet: se sigue mirando la casa y se apunta el corte
+    completar(d['aparatos'], doc)
     ev = revisar_eventos(d, doc, est) + tareas_de_hoy(doc, est)
     vel = velocidad_del_dia(doc, est)
     if vel: d['velocidad'] = vel
@@ -376,12 +404,13 @@ def una_vuelta(previos, est):
     pend = [tuple(x) for x in est.get('pendientes') or []] + ev   # avisos que no salieron por falta de internet
     try:
         subir(d, pend, doc)
-        for ico, texto, titulo, url in pend:
-            log('Aviso: ' + texto); avisar(doc, ico + ' ' + titulo, texto, url)
         est['pendientes'] = []
     except Exception as ex:
         est['pendientes'] = [list(x) for x in pend][-20:]
         log('Sin nube ahora (%s): %d aviso(s) guardados para luego' % (type(ex).__name__, len(pend)))
+        pend = []
+    for ico, texto, titulo, url in pend:
+        log('Aviso: ' + texto); avisar(doc, ico + ' ' + titulo, texto, url)
     guardar_estado(est)
     return d
 
@@ -395,15 +424,42 @@ if __name__ == '__main__':
         sys.exit(0)
     import ctypes
     k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    k32.CreateMutexW.restype = ctypes.c_void_p; k32.CloseHandle.argtypes = [ctypes.c_void_p]
     _m = k32.CreateMutexW(None, False, 'MiCasa_vigilante')
     if ctypes.get_last_error() == 183: sys.exit(0)
     log('Mi Casa en marcha')
-    previos, est, ultima = leer_previos(), cargar_estado(), 0
+    previos, est, ultima, sin_red = leer_previos(), cargar_estado(), 0, False
+    est['ultimaVuelta'] = 0   # recién arrancado: primeras vueltas con calma
+
+    def ordenes():   # aparte, para que las teles contesten aunque se esté mirando el wifi o midiendo la velocidad
+        while True:
+            try: atender_ordenes(previos)
+            except Exception as ex: log('Error en las órdenes: %r' % ex)
+            time.sleep(15)
+    threading.Thread(target=ordenes, daemon=True).start()
+
+    MIOS = [os.path.join(AQUI, x) for x in ('casa.py', 'cast.py', 'push.py')]
+    def fechas(): return [os.path.getmtime(x) for x in MIOS]
+    version = fechas()
     while True:
         try:
             if time.time() - ultima >= 120:
                 ultima = time.time()
                 previos = una_vuelta(previos, est)['aparatos']
-            atender_ordenes(previos)
+                sin_red = False
+        except OSError as ex:
+            if getattr(ex, 'winerror', None) in (10051, 10065):   # el wifi del PC aún no está: se prueba otra vez en 15 s
+                ultima = 0
+                if not sin_red: log('El PC aún no tiene wifi: espero'); sin_red = True
+            else: log('Error: %r' % ex)
         except Exception as ex: log('Error: %r' % ex)
+        try:   # si se ha mejorado el programa, se vuelve a abrir solo con la versión nueva
+            if fechas() != version and time.time() - max(fechas()) > 10:
+                version = fechas()
+                for x in MIOS: compile(open(x, encoding='utf-8').read(), x, 'exec')
+                log('Programa nuevo: me reinicio')
+                k32.CloseHandle(_m)
+                subprocess.Popen([sys.executable, os.path.join(AQUI, 'casa.py')], cwd=AQUI, creationflags=0x08000000)
+                os._exit(0)
+        except Exception as ex: log('No me pude reiniciar: %r' % ex)
         time.sleep(15)

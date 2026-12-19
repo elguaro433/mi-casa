@@ -67,15 +67,16 @@ La app también **lee** otros documentos:
 3. **HP:** tóner por IPP (Get-Printer-Attributes). **Teles:** estado por Cast.
 4. **Eventos y avisos push:**
    - aparato nuevo;
-   - cámara caída 2 vueltas seguidas, y cuando vuelve;
+   - cámara caída 5 vueltas seguidas (`CAM_VUELTAS`, unos 10 min), y cuando vuelve. Las 3 primeras vueltas tras encender o despertar el PC no cuentan (antes daban falsas alarmas);
    - internet que vuelve (con los minutos que estuvo caído);
    - tóner ≤ 15 %;
-   - impresora 3D que debería haber terminado (`inicio` + `horas` de la impresión);
+   - impresora 3D que debería haber terminado (`inicio` + `horas` de la impresión), hasta 12 h después por si acabó con el PC apagado;
    - tareas del día (una vez al día desde las 9:00).
    - Sin nube, los avisos se guardan en `estado_local.json → pendientes` y salen al volver.
 5. Una vez al día desde las 10:00: **velocidad** (Cloudflare, 50 MB de bajada y 10 MB de subida). Ojo: si la VPN Outline está encendida, mide la VPN.
 6. Una vez por semana: **copia de seguridad** de todos los `appdata` (menos `backup-*`) en `C:\Users\hpint\Desktop\Proyectos\Familia\copias_nube\AAAA-MM-DD\`. Se guardan las 12 últimas.
-7. Además, cada 15 s mira `ordenes` y las cumple.
+7. Además, en un hilo aparte, cada 15 s mira `ordenes` y las cumple.
+8. Si cambian `casa.py`, `cast.py` o `push.py`, el programa se reinicia solo en menos de 1 min (desde el 19/12/2026).
 
 ## Arranque en el PC
 - La tarea de Windows **«Impresora3D - envios»** se ejecuta al iniciar sesión y **cada 30 min**. Ejecuta `..\Impresora3D\Vigilar envios.vbs`, que lanza tres programas:

@@ -77,7 +77,7 @@
   .ev:first-child { border-top: 0; }
   #toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 20px); transform: translateX(-50%); background: #222; color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 15px; opacity: 0; transition: opacity .3s; pointer-events: none; z-index: 20; max-width: 90vw; }
   #toast.ver { opacity: 1; }
-  .apps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .apps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
   .apps a { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 10px 4px; text-align: center; text-decoration: none; color: var(--text); font-size: 13px; font-weight: 600; }
   .apps a span { display: block; font-size: 26px; margin-bottom: 2px; }
   .dia { display: grid; grid-template-columns: 74px 1fr; gap: 8px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 15px; }
@@ -113,7 +113,7 @@
 // y familias/<id>/appdata/impresora-3d (la app de la impresora). Clave familiar: la misma del calendario.
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const APP_VERSION = '1.3';
+const APP_VERSION = '1.4';
 const VAPID = 'BBJK4Mqt-a0rIEX-VSPtNQmbtV4ZwLSOw2efJDFBTfN4-9i1Pmr4sNIvOb5RjEmDPmtS44OIr8s99a2-3BLTHy8';
 const VACIO = { aparatos: {}, pc: null, nombres: {}, compra: {}, tareas: {}, eventos: [], internet: {}, suscripciones: {}, ultimaOrden: null, velocidad: [] };
 let CAL = null, TIEMPO = null;
@@ -127,7 +127,7 @@ const hace = iso => {
   const m = Math.round((Date.now() - new Date(iso)) / 60e3);
   if (m < 1) return 'ahora'; if (m < 60) return 'hace ' + m + ' min';
   const h = Math.round(m / 60); if (h < 24) return 'hace ' + h + ' h';
-  return 'hace ' + Math.round(h / 24) + ' días';
+  const d = Math.round(h / 24); return 'hace ' + d + (d === 1 ? ' día' : ' días');
 };
 const hora = iso => new Date(iso).toLocaleString('es-ES', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
 const nombreDe = (id, a) => (C.nombres[id] && C.nombres[id].nombre) || a.sugerido;
@@ -140,24 +140,36 @@ const GRUPOS = [
   ['red', '📶 Wifi'], ['otro', '❔ Otros']
 ];
 
+// Fecha de hoy en hora de aquí (con toISOString, de madrugada salía la de ayer)
+const hoyISO = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+const pcVivo = () => !!C.pc && Date.now() - new Date(C.pc.visto) < 8 * 60e3;
+// Cambia una parte de la pantalla solo si hay algo nuevo, y deja abierto lo que estaba abierto
+const PUESTO = {};
+function poner(sel, h) {
+  if (PUESTO[sel] === h) return;
+  const c = $(sel), ab = [...c.querySelectorAll('details')].filter(d => d.open).map(d => d.dataset.k);
+  c.innerHTML = h; PUESTO[sel] = h;
+  c.querySelectorAll('details').forEach(d => { if (ab.includes(d.dataset.k)) d.open = true; });
+}
 function pintar() { pintarCasa(); pintarCompra(); pintarTareas(); pintarAvisos(); }
 
 function pintarCasa() {
   const A = C.aparatos || {}, ids = Object.keys(A).filter(id => !oculto(id));
-  const pc = C.pc, edadPc = pc ? (Date.now() - new Date(pc.visto)) / 60e3 : 1e9, pcVivo = edadPc < 8;
-  $('#estado').textContent = !pc ? 'esperando al PC…' : pcVivo ? 'actualizado ' + hace(pc.visto) : '💤 PC apagado · datos de ' + hora(pc.visto);
+  const pc = C.pc, vivo = pcVivo();
+  $('#estado').textContent = !pc ? 'esperando al PC…' : vivo ? 'actualizado ' + hace(pc.visto) : '💤 PC apagado · datos de ' + hora(pc.visto);
   const enc = ids.filter(id => A[id].encendido), moviles = enc.filter(id => A[id].tipo === 'movil');
 
   // Avisos
   const av = [];
-  if (pc && pcVivo && pc.internetMs < 0) av.push(['malo', '🌐 <b>Sin internet</b> en casa ahora mismo.']);
-  ids.filter(id => A[id].tipo === 'camara' && !A[id].encendido).forEach(id => av.push(['malo', `📷 <b>${esc(nombreDe(id, A[id]))}</b> está desconectada (${hace(A[id].visto)}).`]));
+  if (pc && vivo && pc.internetMs < 0) av.push(['malo', '🌐 <b>Sin internet</b> en casa ahora mismo.']);
+  // «caida» la pone el PC tras unos 10 min sin verla; con el PC apagado no se sabe, así que no se avisa
+  if (vivo) ids.filter(id => A[id].tipo === 'camara' && !A[id].encendido && A[id].caida !== false).forEach(id => av.push(['malo', `📷 <b>${esc(nombreDe(id, A[id]))}</b> está desconectada (${hace(A[id].visto)}).`]));
   ids.forEach(id => ((A[id].papel || {}).toner || []).filter(t => t.nivel >= 0 && t.nivel <= 20).forEach(t => av.push(['', `🖨️ Queda poco tóner <b>${esc(t.color.toLowerCase())}</b> (${t.nivel} %) en ${esc(nombreDe(id, A[id]))}.`])));
   ids.forEach(id => ((A[id].papel || {}).avisos || []).forEach(x => av.push(['', `🖨️ ${esc(nombreDe(id, A[id]))}: ${esc(x.replace(/-(report|warning|error)$/, '').replace(/-/g, ' '))}`])));
 
   let h = '';
   if (!pc) h += `<div class="card aviso"><b>Esperando al PC</b><p class="muted" style="margin:4px 0 0">El ordenador de casa es el que mira los aparatos. Cuando esté encendido, aparecerá todo aquí en un par de minutos.</p></div>`;
-  else if (!pcVivo) h += `<div class="card aviso"><b>💤 El PC está apagado</b><p class="muted" style="margin:4px 0 0">Ves cómo estaba todo ${hace(pc.visto)}. Al encender el PC se pone al día solo.</p></div>`;
+  else if (!vivo) h += `<div class="card aviso"><b>💤 El PC está apagado</b><p class="muted" style="margin:4px 0 0">Ves cómo estaba todo ${hace(pc.visto)}. Al encender el PC se pone al día solo.</p></div>`;
   av.forEach(([c, t]) => h += `<div class="card aviso ${c}">${t}</div>`);
 
   h += `<div class="chips">
@@ -204,15 +216,15 @@ function pintarCasa() {
     h += `<h2>${tit}</h2><div class="card">` + lista.map(id => fila(id, A[id], A[id].encendido ? 'conectado' : 'desconectado · ' + hace(A[id].visto))).join('') + `</div>`;
   });
   const mov = ids.filter(id => A[id].tipo === 'movil');
-  if (mov.length) h += `<h2>📱 Móviles, tablets y ordenadores</h2><div class="card"><details><summary>${moviles.length} conectados ahora</summary>` + mov.map(id => fila(id, A[id], A[id].encendido ? 'conectado' : hace(A[id].visto))).join('') + `</details></div>`;
+  if (mov.length) h += `<h2>📱 Móviles, tablets y ordenadores</h2><div class="card"><details data-k="mov"><summary>${moviles.length} conectados ahora</summary>` + mov.map(id => fila(id, A[id], A[id].encendido ? 'conectado' : hace(A[id].visto))).join('') + `</details></div>`;
 
   const ocultos = Object.keys(A).filter(oculto);
-  h += `<div class="card" style="margin-top:22px"><details><summary>ℹ️ Cómo funciona</summary><p class="muted">El ordenador de casa mira el wifi cada 2 minutos y lo apunta aquí. Toca cualquier aparato para ponerle nombre y sala.</p>
+  h += `<div class="card" style="margin-top:22px"><details data-k="info"><summary>ℹ️ Cómo funciona</summary><p class="muted">El ordenador de casa mira el wifi cada 2 minutos y lo apunta aquí. Toca cualquier aparato para ponerle nombre y sala.</p>
     <p class="muted">La app <b>mira</b> qué está encendido, el tóner de la HP y la impresora 3D, y <b>maneja las teles</b> (pausa, volumen, parar). Las órdenes las hace el PC: tardan unos segundos y solo funcionan con el PC encendido. Para <b>encender y apagar</b> enchufes o ver las cámaras hace falta conectar tu cuenta de Xiaomi, Tuya o Ezviz (lo haces tú, una vez).</p>
     ${ocultos.length ? `<p class="muted">${ocultos.length} aparato(s) ocultos. <a href="#" onclick="mostrarOcultos();return false">Volver a mostrarlos</a></p>` : ''}
     ${pc && pc.copia ? `<p class="muted">💾 Copia de seguridad de todas las apps en el PC: ${hora(pc.copia)} (una por semana, se guardan 3 meses).</p>` : ''}
     <p class="muted">Versión ${APP_VERSION} · <a href="#" onclick="cambiarClave();return false">cambiar clave</a></p></details></div>`;
-  $('#casa').innerHTML = h;
+  poner('#casa', h);
 }
 
 function fila(id, a, sub) {
@@ -246,7 +258,7 @@ function guardarNombre(id, o) {
 function mostrarOcultos() { Object.keys(C.nombres).filter(oculto).forEach(id => guardarNombre(id, Object.assign({}, C.nombres[id], { oculto: false }))); }
 // ── Apps de la familia ──
 const APPS = [['📅', 'Calendario', 'https://elguaro433.github.io/calendario-familia/'], ['💶', 'Finanzas', 'https://elguaro433.github.io/familia-diaz-gonzalez/'],
-  ['🧊', 'Impresora 3D', 'https://elguaro433.github.io/impresora-3d/'], ['🎵', 'Mi Música', 'https://elguaro433.github.io/mi-musica/'],
+  ['🧊', 'Impresora 3D', 'https://elguaro433.github.io/impresora-3d/'], ['📚', 'Biblioteca 3D', 'https://elguaro433.github.io/impresora-3d/biblioteca.html'], ['🎵', 'Mi Música', 'https://elguaro433.github.io/mi-musica/'],
   ['💼', 'Mi Trabajo', 'https://elguaro433.github.io/mi-trabajo/'], ['🚀', 'Aventura Espacial', 'https://elguaro433.github.io/aventura-espacial/']];
 
 // ── Calendario familiar: hoy y los próximos 7 días (lo privado no sale) ──
@@ -296,7 +308,8 @@ async function cargarTiempo(pos) {
   if (cargandoTiempo) return; cargandoTiempo = true;
   try {
     const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${pos.lat}&longitude=${pos.lon}&current=temperature_2m,weather_code&hourly=precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=2`);
-    TIEMPO = await r.json(); TIEMPO.cargado = Date.now(); pintarCasa();
+    const t = await r.json(); if (!r.ok || !t.current || !t.daily || !t.hourly) throw new Error('El tiempo no responde');
+    TIEMPO = t; TIEMPO.cargado = Date.now(); pintarCasa();
   } catch (e) { console.warn(e); } finally { cargandoTiempo = false; }
 }
 setInterval(() => { if (TIEMPO && Date.now() - TIEMPO.cargado > 30 * 60e3) { TIEMPO = null; pintarCasa(); } }, 5 * 60e3);
@@ -304,9 +317,10 @@ setInterval(() => { if (TIEMPO && Date.now() - TIEMPO.cargado > 30 * 60e3) { TIE
 // ── Teles: la orden se apunta en la nube y el PC la hace en unos segundos ──
 function orden(aparato, accion) {
   if (!db || !FAM) return toast('Sin conexión');
+  if (!pcVivo()) return toast('💤 El PC está apagado: enciéndelo para manejar la tele');   // antes decía que se haría luego, y no se hacía
   const id = nuevoId('o'); ordenPend = id;
-  docRef().set({ ordenes: { [id]: { aparato, accion, t: new Date().toISOString() } } }, { merge: true });
-  toast(C.pc && (Date.now() - new Date(C.pc.visto)) < 8 * 60e3 ? 'Enviado… (tarda hasta 15 segundos)' : '💤 El PC está apagado: la orden se hará cuando se encienda');
+  docRef().set({ ordenes: { [id]: { aparato, accion, t: new Date().toISOString() } } }, { merge: true }).catch(e => toast('No se pudo enviar: ' + e.message));
+  toast('Enviado… (tarda hasta 15 segundos)');
 }
 let ordenPend = null;
 
@@ -314,16 +328,24 @@ let ordenPend = null;
 function pintarCompra() {
   const L = Object.values(C.compra || {}).filter(x => x && x.texto).sort((a, b) => (a.hecho - b.hecho) || (a.t < b.t ? -1 : 1));
   const pend = L.filter(x => !x.hecho);
-  $('#compra').innerHTML = `<h2>🛒 Lista de la compra</h2>
-    <form class="card nueva" onsubmit="anadirCompra(event)"><input name="t" placeholder="Leche, pan, filamento…" autocomplete="off" enterkeyhint="done"><button class="btn">Añadir</button></form>
-    <div class="card">${L.length ? L.map(x => `<div class="item${x.hecho ? ' hecho' : ''}"><button class="caja" onclick="marcarCompra('${x.id}')">${x.hecho ? '✓' : ''}</button><div class="txt">${esc(x.texto)}</div></div>`).join('') : '<p class="muted" style="margin:0">La lista está vacía. Lo que apuntes aquí lo ve toda la familia.</p>'}</div>
+  // La casilla de escribir se pone una sola vez: antes se borraba lo que escribías cada vez que llegaba algo de la nube
+  if (!$('#compra-lista')) $('#compra').innerHTML = `<h2>🛒 Lista de la compra</h2>
+    <form class="card nueva" onsubmit="anadirCompra(event)"><input name="t" placeholder="Leche, pan, huevos…" autocomplete="off" enterkeyhint="done"><button class="btn">Añadir</button></form>
+    <p class="muted" style="margin:-4px 4px 10px">Puedes poner varias cosas a la vez, separadas por comas.</p><div id="compra-lista"></div>`;
+  poner('#compra-lista', `<div class="card">${L.length ? L.map(x => `<div class="item${x.hecho ? ' hecho' : ''}"><button class="caja" onclick="marcarCompra('${x.id}')">${x.hecho ? '✓' : ''}</button><div class="txt">${esc(x.texto)}</div></div>`).join('') : '<p class="muted" style="margin:0">La lista está vacía. Lo que apuntes aquí lo ve toda la familia.</p>'}</div>
     ${pend.length ? `<a class="btn ancho" style="background:#25d366" href="https://wa.me/?text=${encodeURIComponent('🛒 Lista de la compra:\n' + pend.map(x => '• ' + x.texto).join('\n'))}" target="_blank" rel="noopener">💬 Enviar la lista por WhatsApp</a>` : ''}
-    ${L.some(x => x.hecho) ? `<button class="btn sec ancho" onclick="limpiarCompra()">🧹 Quitar lo ya comprado</button>` : ''}`;
+    ${L.some(x => x.hecho) ? `<button class="btn sec ancho" onclick="limpiarCompra()">🧹 Quitar lo ya comprado</button>` : ''}`);
 }
 function anadirCompra(e) {
-  e.preventDefault(); const t = e.target.t.value.trim(); if (!t) return;
-  const x = { id: nuevoId('c'), texto: t, hecho: false, t: new Date().toISOString() };
-  guardarEn('compra', x); e.target.t.value = ''; setTimeout(() => document.querySelector('#compra input').focus(), 50);
+  e.preventDefault(); const inp = e.target.t, igual = s => s.trim().toLowerCase();
+  const cosas = inp.value.split(/,(?!\d)|\n/).map(s => s.trim()).filter(Boolean); if (!cosas.length) return;   // «1,5 litros» no se parte
+  let rep = 0;
+  cosas.forEach(texto => {
+    const ya = Object.values(C.compra || {}).find(x => x && x.texto && igual(x.texto) === igual(texto));
+    if (ya && !ya.hecho) { rep++; return; }
+    guardarEn('compra', ya ? Object.assign({}, ya, { hecho: false, t: new Date().toISOString() }) : { id: nuevoId('c'), texto, hecho: false, t: new Date().toISOString() });
+  });
+  inp.value = ''; inp.focus(); if (rep) toast(rep === 1 ? 'Eso ya estaba en la lista' : rep + ' cosas ya estaban en la lista');
 }
 function marcarCompra(id) { guardarEn('compra', Object.assign({}, C.compra[id], { hecho: !C.compra[id].hecho })); }
 function limpiarCompra() { Object.values(C.compra).filter(x => x.hecho).forEach(x => borrarDe('compra', x.id)); }
@@ -331,17 +353,17 @@ function limpiarCompra() { Object.values(C.compra).filter(x => x.hecho).forEach(
 // ── Tareas de casa que se repiten ──
 const TIPICAS = [['Limpiar el filtro de la campana', 60], ['Limpiar el filtro de la lavadora', 30], ['Probar los detectores de humo', 180],
   ['Descalcificar la cafetera', 60], ['Limpiar el filtro del aire acondicionado', 90], ['Limpiar la impresora 3D (cama y boquilla)', 14], ['Cambiar las sábanas', 7]];
-const diasPara = t => { if (!t.ultima) return 0; return Math.ceil((new Date(t.ultima).getTime() + (+t.cada || 0) * 864e5 - Date.now()) / 864e5); };
+const diasPara = t => { if (!t.ultima) return 0; const [y, m, d] = t.ultima.split('-').map(Number); return Math.round((new Date(y, m - 1, d + (+t.cada || 0)) - dHoy()) / 864e5); };
 function pintarTareas() {
   const L = Object.values(C.tareas || {}).filter(x => x && x.texto).sort((a, b) => diasPara(a) - diasPara(b));
-  $('#tareas').innerHTML = `<h2>📋 Tareas de casa</h2>
+  poner('#tareas', `<h2>📋 Tareas de casa</h2>
     <p class="muted" style="margin:0 4px 10px">Cosas que hay que hacer cada cierto tiempo. Si activas los avisos, cada mañana te recuerda las que tocan.</p>
     <div class="card">${L.length ? L.map(t => { const d = diasPara(t); return `<div class="item"><div class="txt" onclick="editarTarea('${t.id}')" style="cursor:pointer"><b>${esc(t.texto)}</b><br><span class="muted">cada ${t.cada} días · ${d <= 0 ? '<span class="toca">toca ya</span>' : 'dentro de ' + d + ' día' + (d > 1 ? 's' : '')}${t.ultima ? ' · última: ' + new Date(t.ultima).toLocaleDateString('es-ES') : ''}</span></div><button class="btn peq${d <= 0 ? '' : ' sec'}" onclick="hechaTarea('${t.id}')">✅ Hecho</button></div>`; }).join('') : '<p class="muted" style="margin:0">Aún no hay tareas.</p>'}</div>
     <button class="btn ancho" onclick="editarTarea()">➕ Nueva tarea</button>
-    ${L.length < 3 ? `<button class="btn sec ancho" onclick="tareasTipicas()">✨ Añadir tareas típicas de casa</button>` : ''}`;
+    ${L.length < 3 ? `<button class="btn sec ancho" onclick="tareasTipicas()">✨ Añadir tareas típicas de casa</button>` : ''}`);
 }
-function hechaTarea(id) { guardarEn('tareas', Object.assign({}, C.tareas[id], { ultima: new Date().toISOString().slice(0, 10) })); toast('¡Hecho! 👍'); }
-function tareasTipicas() { TIPICAS.forEach(([texto, cada]) => { if (!Object.values(C.tareas).some(t => t.texto === texto)) guardarEn('tareas', { id: nuevoId('t'), texto, cada, ultima: new Date().toISOString().slice(0, 10) }); }); toast('Añadidas: empiezan a contar desde hoy. Toca una para cambiarla.'); }
+function hechaTarea(id) { guardarEn('tareas', Object.assign({}, C.tareas[id], { ultima: hoyISO() })); toast('¡Hecho! 👍'); }
+function tareasTipicas() { TIPICAS.forEach(([texto, cada]) => { if (!Object.values(C.tareas).some(t => t.texto === texto)) guardarEn('tareas', { id: nuevoId('t'), texto, cada, ultima: hoyISO() }); }); toast('Añadidas: empiezan a contar desde hoy. Toca una para cambiarla.'); }
 function editarTarea(id) {
   const t = id ? C.tareas[id] : { id: nuevoId('t'), texto: '', cada: 30, ultima: '' };
   const v = document.createElement('div'); v.className = 'velo';
@@ -382,7 +404,7 @@ function pintarAvisos() {
   }
   const ev = (C.eventos || []).slice().reverse();
   h += `<h2>🕑 Lo último que ha pasado</h2><div class="card">${ev.length ? ev.slice(0, 40).map(e => `<div class="ev"><span>${e.ico}</span><div>${esc(e.texto)}<div class="muted">${hora(e.t)}</div></div></div>`).join('') : '<p class="muted" style="margin:0">Aún no ha pasado nada.</p>'}</div>`;
-  $('#avisos').innerHTML = h;
+  poner('#avisos', h);
 }
 const u8 = b => { const s = atob((b + '='.repeat((4 - b.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(s, c => c.charCodeAt(0)); };
 async function activarAvisos() {
@@ -400,7 +422,7 @@ async function activarAvisos() {
     toast('🔔 Avisos activados'); pintarAvisos();
   } catch (e) { alert('No se pudieron activar los avisos: ' + (e.message || e)); }
 }
-function probarAviso() { const id = nuevoId('o'); ordenPend = id; docRef().set({ ordenes: { [id]: { accion: 'probar', sub: MI_SUB(), t: new Date().toISOString() } } }, { merge: true }); toast('Pedido al PC… llegará en unos segundos'); }
+function probarAviso() { if (!db || !FAM) return toast('Sin conexión'); if (!pcVivo()) return toast('💤 El PC está apagado: enciéndelo y prueba otra vez'); const id = nuevoId('o'); ordenPend = id; docRef().set({ ordenes: { [id]: { accion: 'probar', sub: MI_SUB(), t: new Date().toISOString() } } }, { merge: true }); toast('Pedido al PC… llegará en unos segundos'); }
 async function quitarAvisos() {
   const sid = MI_SUB();
   try { const reg = await navigator.serviceWorker.ready; const s = await reg.pushManager.getSubscription(); if (s) await s.unsubscribe(); } catch (e) {}
