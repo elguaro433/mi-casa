@@ -77,7 +77,7 @@
   .ev:first-child { border-top: 0; }
   #toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 20px); transform: translateX(-50%); background: #222; color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 15px; opacity: 0; transition: opacity .3s; pointer-events: none; z-index: 20; max-width: 90vw; }
   #toast.ver { opacity: 1; }
-  .apps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .apps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
   .apps a { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 10px 4px; text-align: center; text-decoration: none; color: var(--text); font-size: 13px; font-weight: 600; }
   .apps a span { display: block; font-size: 26px; margin-bottom: 2px; }
   .dia { display: grid; grid-template-columns: 74px 1fr; gap: 8px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 15px; }
@@ -94,6 +94,12 @@
   .ejes { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-top: 4px; }
   .chips .chip { min-width: 0; }
   .chips + .card { margin-top: 12px; }
+  section > h2:first-child, #casa > .chips:first-child { margin-top: 8px; } .periodo { margin-top: 4px; }
+  .vol { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; }
+  .vol input { flex: 1; margin: 0; padding: 0; height: 32px; border: 0; background: none; accent-color: var(--brand); } .vol b { width: 48px; text-align: right; font-variant-numeric: tabular-nums; }
+  .mando button:active, .btn:active, nav button:active { transform: scale(.96); }
+  :is(button, a, input, summary):focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+  .cambio { margin: 10px 0 0; }
   @media (prefers-color-scheme: dark) { .btn:not(.sec), nav button.on, .item.hecho .caja { color: #10261b; } }
   .grupo-n { font-size: 13px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; margin: 4px 0 2px; }
 </style>
@@ -124,7 +130,7 @@
 // y familias/<id>/appdata/impresora-3d (la app de la impresora). Clave familiar: la misma del calendario.
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const APP_VERSION = '1.5';
+const APP_VERSION = '1.6';
 const VAPID = 'BBJK4Mqt-a0rIEX-VSPtNQmbtV4ZwLSOw2efJDFBTfN4-9i1Pmr4sNIvOb5RjEmDPmtS44OIr8s99a2-3BLTHy8';
 const VACIO = { aparatos: {}, pc: null, nombres: {}, compra: {}, tareas: {}, eventos: [], internet: {}, suscripciones: {}, ultimaOrden: null, velocidad: [] };
 let CAL = null, TIEMPO = null;
@@ -164,7 +170,9 @@ function poner(sel, h) {
 }
 function pintar() { pintarCasa(); pintarCompra(); pintarTareas(); pintarAvisos(); pintarDatos(); }
 
+let moviendoVol = false;   // mientras arrastras el volumen no se redibuja
 function pintarCasa() {
+  if (moviendoVol) return;
   const A = C.aparatos || {}, ids = Object.keys(A).filter(id => !oculto(id));
   const pc = C.pc, vivo = pcVivo();
   $('#estado').textContent = !pc ? 'esperando al PC…' : vivo ? 'actualizado ' + hace(pc.visto) : '💤 PC apagado · datos de ' + hora(pc.visto);
@@ -181,6 +189,7 @@ function pintarCasa() {
   let h = '';
   if (!pc) h += `<div class="card aviso"><b>Esperando al PC</b><p class="muted" style="margin:4px 0 0">El ordenador de casa es el que mira los aparatos. Cuando esté encendido, aparecerá todo aquí en un par de minutos.</p></div>`;
   else if (!vivo) h += `<div class="card aviso"><b>💤 El PC está apagado</b><p class="muted" style="margin:4px 0 0">Ves cómo estaba todo ${hace(pc.visto)}. Al encender el PC se pone al día solo.</p></div>`;
+  if (pc && vivo && !pc.version) h += `<div class="card aviso"><b>🔄 Reinicia el PC una vez</b><p class="muted" style="margin:4px 0 0">Así empieza a usar el programa nuevo: estadísticas y menos falsas alarmas. Si estás imprimiendo desde el PC, espera a que acabe.</p></div>`;
   av.forEach(([c, t]) => h += `<div class="card aviso ${c}">${t}</div>`);
 
   h += `<div class="chips">
@@ -216,7 +225,8 @@ function pintarCasa() {
       return fila(id, a, que + vol) + (a.encendido && T ? `<div class="mando">
         <button onclick="orden('${id}','pausa')" title="Pausa">⏸️</button><button onclick="orden('${id}','sigue')" title="Seguir">▶️</button>
         <button onclick="orden('${id}','bajar')" title="Bajar volumen">🔉</button><button onclick="orden('${id}','subir')" title="Subir volumen">🔊</button>
-        <button onclick="orden('${id}','silencio')" title="Silencio">🔇</button><button onclick="orden('${id}','parar')" title="Parar">⏹️</button></div>` : '');
+        <button onclick="orden('${id}','silencio')" title="Silencio">🔇</button><button onclick="orden('${id}','parar')" title="Parar">⏹️</button></div>
+        <div class="vol"><span>🔊</span><input type="range" min="0" max="100" step="5" value="${+T.volumen || 0}" aria-label="Volumen" onpointerup="setTimeout(()=>moviendoVol=false,400)" onpointercancel="moviendoVol=false" onblur="moviendoVol=false" oninput="moviendoVol=true;this.nextElementSibling.textContent=this.value+'%'" onchange="moviendoVol=false;orden('${id}','volumen',+this.value)"><b>${+T.volumen || 0}%</b></div>` : '');
     }).join('') + `</div>`;
   }
 
@@ -229,6 +239,8 @@ function pintarCasa() {
   const mov = ids.filter(id => A[id].tipo === 'movil');
   if (mov.length) h += `<h2>📱 Móviles, tablets y ordenadores</h2><div class="card"><details data-k="mov"><summary>${moviles.length} conectados ahora</summary>` + mov.map(id => fila(id, A[id], A[id].encendido ? 'conectado' : hace(A[id].visto))).join('') + `</details></div>`;
 
+  const sinNombre = ids.filter(id => ['enchufe', 'inteligente', 'otro', 'camara'].includes(A[id].tipo) && !(C.nombres[id] || {}).nombre);
+  if (sinNombre.length) h += `<h2>✏️ Ponles nombre</h2><div class="card"><details data-k="nombres"><summary>${sinNombre.length} aparato${sinNombre.length > 1 ? 's' : ''} sin nombre</summary><p class="muted">Con nombre, los avisos y las estadísticas se entienden mejor.</p>` + sinNombre.map(id => fila(id, A[id], A[id].encendido ? 'conectado' : 'desconectado')).join('') + `</details></div>`;
   const ocultos = Object.keys(A).filter(oculto);
   h += `<div class="card" style="margin-top:22px"><details data-k="info"><summary>ℹ️ Cómo funciona</summary><p class="muted">El ordenador de casa mira el wifi cada 2 minutos y lo apunta aquí. Toca cualquier aparato para ponerle nombre y sala.</p>
     <p class="muted">La app <b>mira</b> qué está encendido, el tóner de la HP y la impresora 3D, y <b>maneja las teles</b> (pausa, volumen, parar). Las órdenes las hace el PC: tardan unos segundos y solo funcionan con el PC encendido. Para <b>encender y apagar</b> enchufes o ver las cámaras hace falta conectar tu cuenta de Xiaomi, Tuya o Ezviz (lo haces tú, una vez).</p>
@@ -252,6 +264,7 @@ function editar(id) {
     <label>Sala</label><input name="sala" value="${esc(n.sala || '')}" placeholder="Salón, cocina, dormitorio…" list="salas">
     <datalist id="salas">${['Salón', 'Cocina', 'Dormitorio principal', 'Habitación niños', 'Baño', 'Entrada', 'Despacho', 'Terraza', 'Garaje'].map(s => `<option value="${s}">`).join('')}</datalist>
     <p class="muted" style="margin:0 0 10px">${esc(a.sugerido)} · ${esc(a.fabricante || '')} · ${esc(a.ip)}${a.encendido ? '' : ' · visto ' + hace(a.visto)}</p>
+    ${!n.nombre && ['enchufe', 'inteligente', 'otro'].includes(a.tipo) ? `<p class="muted" style="margin:0 0 10px">🔎 <b>¿No sabes cuál es?</b> Desenchufa el aparato que sospeches, espera 5 minutos y mira si aquí pasa a gris. Si es él, vuelve a enchufarlo y ponle nombre.</p>` : ''}
     <button class="btn ancho">Guardar</button>
     <button type="button" class="btn sec ancho" data-o>🙈 Ocultar este aparato</button>
     <button type="button" class="btn sec ancho" data-c>Cerrar</button></form>`;
@@ -326,12 +339,12 @@ async function cargarTiempo(pos) {
 setInterval(() => { if (TIEMPO && Date.now() - TIEMPO.cargado > 30 * 60e3) { TIEMPO = null; pintarCasa(); } }, 5 * 60e3);
 
 // ── Teles: la orden se apunta en la nube y el PC la hace en unos segundos ──
-function orden(aparato, accion) {
+function orden(aparato, accion, valor) {
   if (!db || !FAM) return toast('Sin conexión');
   if (!pcVivo()) return toast('💤 El PC está apagado: enciéndelo para manejar la tele');   // antes decía que se haría luego, y no se hacía
   contarUso('mando');
   const id = nuevoId('o'); ordenPend = id;
-  docRef().set({ ordenes: { [id]: { aparato, accion, t: new Date().toISOString() } } }, { merge: true }).catch(e => toast('No se pudo enviar: ' + e.message));
+  docRef().set({ ordenes: { [id]: Object.assign({ aparato, accion, t: new Date().toISOString() }, valor == null ? {} : { valor }) } }, { merge: true }).catch(e => toast('No se pudo enviar: ' + e.message));
   toast('Enviado… (tarda hasta 15 segundos)');
 }
 let ordenPend = null;
@@ -484,6 +497,11 @@ function pintarDatos() {
   const barras = (l, f) => { const max = Math.max(...l.map(x => x[1]), 1); return l.map(([n, v, t]) => `<div class="uso"><span>${n}</span><b>${t || f(v)}</b><div class="barra"><i style="width:${Math.max(1, v / max * 100)}%"></i></div></div>`).join(''); };
   const porDia = f => { const v = dias.map(f), max = Math.max(...v, 1); return `<div class="barras">${v.map((x, i) => `<i style="height:${x / max * 100}%;${x ? '' : 'opacity:.2'}" title="${dias[i].slice(8)}/${dias[i].slice(5, 7)}: ${dur(x)}"></i>`).join('')}</div><div class="ejes"><span>${dias[0].slice(8)}/${dias[0].slice(5, 7)}</span><span>hoy</span></div>`; };
   const caja = t => `<div class="card">${t}</div>`;
+  // Comparar con los mismos días de antes, solo si entonces también se midió
+  const antes = []; for (let i = PERIODO * 2 - 1; i >= PERIODO; i--) { const d = dHoy(); d.setDate(d.getDate() - i); antes.push(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')); }
+  const conAntes = antes.filter(d => D[d]), teleDe = l => l.reduce((s, d) => s + Object.values((D[d] || {}).ve || {}).reduce((x, n) => x + n, 0), 0);
+  const cambio = () => { if (conAntes.length < PERIODO / 2) return ''; const x = teleDe(con) / con.length, y = teleDe(conAntes) / conAntes.length, dif = x - y;
+    return `<p class="muted cambio">${Math.abs(dif) < 5 ? '➡️ Más o menos igual que antes' : dif > 0 ? '🔼 ' + dur(dif) + ' más al día que antes' : '🔽 ' + dur(-dif) + ' menos al día que antes'} (los ${PERIODO} días anteriores).</p>`; };
   let h = `<div class="periodo">${[[7, '7 días'], [30, '30 días']].map(([n, t]) => `<button class="btn${PERIODO === n ? '' : ' sec'}" onclick="PERIODO=${n};pintarDatos()">${t}</button>`).join('')}</div>`;
   if (DATOS && DATOS.error) h += caja('No se pudieron leer las estadísticas. <a href="#" onclick="cargarDatos(true);return false">Probar otra vez</a>');
   else if (!con.length) h += caja(DATOS ? '<b>Aún no hay datos de los aparatos</b><p class="muted" style="margin:4px 0 0">El PC los va apuntando desde hoy. Vuelve dentro de un rato.</p>' : '<span class="muted">Cargando…</span>');
@@ -500,7 +518,7 @@ function pintarDatos() {
     if (cams.length && T.pc) h += `<h2>📷 Cámaras conectadas</h2>` + caja(barras(cams.map(id => { const p = Math.min(100, (T.on[id] || 0) / T.pc * 100); return [esc(nom(id)), p, nf(Math.floor(p)) + '%']; }).sort((x, y) => x[1] - y[1])) + '<p class="muted" style="margin:6px 0 0">Del tiempo que el PC estuvo mirando.</p>');
     // Uso de los aparatos
     const ve = Object.entries(T.ve).sort((x, y) => y[1] - x[1]), apps = Object.entries(T.apps).sort((x, y) => y[1] - x[1]).slice(0, 6);
-    if (ve.length) h += `<h2>📺 Horas de tele</h2>` + caja(barras(ve.map(([id, m]) => [esc(nom(id)), m]), dur) + porDia(d => Object.values((D[d] || {}).ve || {}).reduce((s, n) => s + n, 0)) + `<h3 style="margin:14px 0 8px;font-size:15px">Lo más visto</h3>` + barras(apps.map(([n, m]) => [esc(n), m]), dur));
+    if (ve.length) h += `<h2>📺 Horas de tele</h2>` + caja(barras(ve.map(([id, m]) => [esc(nom(id)), m]), dur) + porDia(d => Object.values((D[d] || {}).ve || {}).reduce((s, n) => s + n, 0)) + cambio() + `<h3 style="margin:14px 0 8px;font-size:15px">Lo más visto</h3>` + barras(apps.map(([n, m]) => [esc(n), m]), dur));
     const otros = Object.entries(T.on).filter(([id]) => A[id] && !oculto(id) && !['camara', 'red', 'altavoz', 'tele', 'movil'].includes(A[id].tipo)).sort((x, y) => y[1] - x[1]).slice(0, 10);
     if (otros.length) h += `<h2>🔌 Tiempo conectados al wifi</h2>` + caja(barras(otros.map(([id, m]) => [A[id].icono + ' ' + esc(nom(id)), m]), dur) + '<p class="muted" style="margin:6px 0 0">Conectado no siempre es en uso: una consola en reposo también cuenta.</p>');
   }

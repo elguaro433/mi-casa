@@ -11,6 +11,7 @@ import cast
 
 FAM_ARCHIVO = os.path.join(AQUI, '..', '..', 'Familia', '.clave_familiar_id')   # fuera del repositorio
 NUBE = 'https://firestore.googleapis.com/v1/projects/familia-diaz-gonzalez/databases/(default)/documents/familias/%s/appdata/mi-casa'
+VERSION = '1.6'   # la app la mira para saber si el PC usa ya el programa nuevo
 REGISTRO = os.path.join(AQUI, 'casa.log')
 OUI = os.path.join(AQUI, 'fabricantes.json')   # prefijo MAC → fabricante (lista pública del IEEE, se baja sola)
 ARGS = sys.argv[1:]
@@ -173,7 +174,7 @@ def vuelta(previos):
         t = time.time()
         try: socket.create_connection((destino, 53), 3).close(); internet = round((time.time() - t) * 1000); break
         except OSError: pass
-    return {'aparatos': aparatos, 'pc': {'visto': ahora, 'internetMs': internet, 'tarda': round(time.time() - t0)}}
+    return {'aparatos': aparatos, 'pc': {'visto': ahora, 'internetMs': internet, 'tarda': round(time.time() - t0), 'version': VERSION}}
 
 def py(v):
     if 'mapValue' in v: return {k: py(x) for k, x in v['mapValue'].get('fields', {}).items()}
@@ -467,7 +468,7 @@ if __name__ == '__main__':
     k32.CreateMutexW.restype = ctypes.c_void_p; k32.CloseHandle.argtypes = [ctypes.c_void_p]
     _m = k32.CreateMutexW(None, False, 'MiCasa_vigilante')
     if ctypes.get_last_error() == 183: sys.exit(0)
-    log('Mi Casa en marcha')
+    log('Mi Casa en marcha (%s)' % VERSION)
     previos, est, ultima, sin_red = leer_previos(), cargar_estado(), 0, False
     est['ultimaVuelta'] = 0   # recién arrancado: primeras vueltas con calma
 

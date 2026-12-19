@@ -33,7 +33,7 @@ El **PC de casa** mira el wifi y escribe en la nube familiar. La app del móvil 
 | Campo | Quién escribe | Qué es |
 |---|---|---|
 | `aparatos.<id>` | PC | `id` = sha1(MAC)[:10]. `ip, tipo, icono, sugerido, fabricante, red, encendido, visto`, más `tele{app,texto,volumen,silencio}` y `papel{modelo,estado,toner[],avisos[]}` |
-| `pc` | PC | `visto`, `internetMs` (-1 = sin internet), `tarda`, `copia` (fecha de la última copia) |
+| `pc` | PC | `visto`, `internetMs` (-1 = sin internet), `tarda`, `copia` (fecha de la última copia), `version` (`VERSION` de casa.py; si falta, la app pide reiniciar el PC) |
 | `nombres.<id>` | móvil | `{nombre, sala, oculto}` que pone el usuario |
 | `ordenes.<oid>` | móvil | `{aparato, accion, valor?, t ISO}`. Acciones: `pausa, sigue, subir, bajar, volumen, silencio, parar, probar`. El PC la hace y la borra; si tiene más de 2 min, la descarta |
 | `ultimaOrden` | PC | `{id, texto, t}`: respuesta que el móvil enseña como aviso |
@@ -141,6 +141,7 @@ La app también **lee** otros documentos:
 - **Con las cuentas del usuario (cuando quiera):**
   - Enchufes Xiaomi: encender/apagar y consumo. Con eso: seguridad de la impresora 3D (cortar si gasta raro o se pasa de horas), modo «salgo de casa» y horarios.
   - Tuya, cámaras con imagen y que Alexa hable.
+- **Puerta automática (19/12/2026):** quiere incluirla. Falta saber marca y cómo se abre (en marzo habló de un telefonillo Fermax; 2 aparatos Tuya del wifi están sin identificar). Abrirla desde la app debe llevar un PIN aparte, no solo la clave familiar.
 - **Ideas para más adelante:**
   - Home Assistant en un aparato siempre encendido (~100 €) para no depender del PC.
   - Gráfica de consumo eléctrico, cuando estén los enchufes.
