@@ -11,7 +11,7 @@ import cast
 
 FAM_ARCHIVO = os.path.join(AQUI, '..', '..', 'Familia', '.clave_familiar_id')   # fuera del repositorio
 NUBE = 'https://firestore.googleapis.com/v1/projects/familia-diaz-gonzalez/databases/(default)/documents/familias/%s/appdata/mi-casa'
-VERSION = '1.7'   # la app la mira para saber si el PC usa ya el programa nuevo
+VERSION = '1.8'   # la app la mira para saber si el PC usa ya el programa nuevo
 REGISTRO = os.path.join(AQUI, 'casa.log')
 OUI = os.path.join(AQUI, 'fabricantes.json')   # prefijo MAC → fabricante (lista pública del IEEE, se baja sola)
 ARGS = sys.argv[1:]
@@ -258,7 +258,28 @@ def estadisticas(d, est, datos):
         est['datosSubida'] = ahora
 
 # ── Notificaciones ──
-def avisar(doc, titulo, texto, url='./', etiqueta=None, solo=None):
+# Cada móvil elige en la app qué avisos no quiere (suscripciones.<sid>.no) y sus horas de silencio (silencio {de, a})
+CATEGORIAS = [('Cámara', 'camara'), ('Cerradura', 'camara'), ('Internet', 'internet'), ('Poco tóner', 'toner'), ('Impresora 3D', '3d'),
+              ('Tareas', 'tareas'), ('Resumen', 'resumen'), ('Aparato', 'nuevo')]
+def categoria(titulo): return next((c for p, c in CATEGORIAS if p in titulo), '')
+def en_silencio(sub, hora=None):
+    s = sub.get('silencio') or {}
+    try: de, a = int(s['de']), int(s['a'])
+    except (KeyError, TypeError, ValueError): return False
+    h = time.localtime().tm_hour if hora is None else hora
+    return de != a and (de <= h < a if de < a else h >= de or h < a)
+def soltar_guardados(doc, est):
+    """Lo que llegó en las horas de silencio sale junto al terminar."""
+    subs, g = doc.get('suscripciones') or {}, est.get('guardados') or {}
+    if not subs: return   # sin nube no se sabe: esperar
+    for sid in list(g):
+        if sid not in subs: del g[sid]; continue
+        if en_silencio(subs[sid]): continue
+        l = g.pop(sid)
+        if len(l) == 1: avisar(doc, l[0][0], l[0][1], l[0][2], solo=sid)
+        elif l: avisar(doc, '🌙 %d avisos mientras no molestaba' % len(l), ' · '.join(x[1] for x in l)[:400], './#avisos', solo=sid)
+
+def avisar(doc, titulo, texto, url='./', etiqueta=None, solo=None, est=None):
     """Manda la notificación a todos los móviles apuntados (o solo a uno). Borra los que ya no existen."""
     try: import push
     except Exception as ex: log('Sin notificaciones: %r' % ex); return 0
@@ -266,6 +287,10 @@ def avisar(doc, titulo, texto, url='./', etiqueta=None, solo=None):
     ok = 0
     for sid, sub in subs.items():
         if solo and sid != solo: continue
+        if not solo:
+            if categoria(titulo) in (sub.get('no') or []): continue
+            if est is not None and en_silencio(sub):
+                l = est.setdefault('guardados', {}).setdefault(sid, []); l.append([titulo, texto, url]); del l[:-20]; continue
         c = None
         for intento in (1, 2):   # un móvil con datos raros no debe parar los avisos de los demás
             try: c = push.enviar(sub, titulo, texto, url, etiqueta)
@@ -297,10 +322,26 @@ def revisar_eventos(d, doc, est):
     if conocidos:
         for k, a in A.items():
             if k not in conocidos and a.get('encendido'):
-                if a.get('tipo') == 'movil': t = 'Se conectó un móvil, tablet u ordenador nuevo (%s). Puede ser uno vuestro: a veces cambian de dirección.' % a['ip']
-                else: t = 'Se conectó un aparato nuevo al wifi: %s (%s, %s)' % (a['sugerido'], a.get('fabricante') or 'fabricante desconocido', a['ip'])
+                est.setdefault('nuevos', {})[k] = ahora
+                if a.get('tipo') == 'movil': t = 'Se conectó un móvil, tablet u ordenador nuevo (%s). Abre Mi Casa y di si es vuestro.' % a['ip']
+                else: t = 'Se conectó un aparato nuevo al wifi: %s (%s, %s). Abre Mi Casa y di si es vuestro.' % (a['sugerido'], a.get('fabricante') or 'fabricante desconocido', a['ip'])
                 ev.append(('🆕', t, 'Aparato nuevo en el wifi', './'))
     est['conocidos'] = sorted(conocidos | set(A))
+    # «nuevo» se queda puesto hasta que en la app digan «Es nuestro» o «No lo conozco» (nombres.<id>.conf), o le pongan nombre
+    nuevos, nom = est.setdefault('nuevos', {}), doc.get('nombres') or {}
+    for k in list(nuevos):
+        n = nom.get(k) or {}
+        if k not in A or n.get('conf') or n.get('nombre') or n.get('dueno') or n.get('oculto'): del nuevos[k]
+    for k, a in A.items():
+        a.pop('nuevo', None)
+        if k in nuevos: a['nuevo'] = nuevos[k]
+    # Los marcados «No lo conozco»: avisar cada vez que vuelven después de más de una hora fuera
+    ajenos = est.setdefault('ajenos', {})
+    for k in [k for k in ajenos if (nom.get(k) or {}).get('conf') != 'ajeno']: del ajenos[k]
+    for k, a in A.items():
+        if (nom.get(k) or {}).get('conf') != 'ajeno' or not a.get('encendido'): continue
+        if k in ajenos and time.time() - ajenos[k] > 3600: ev.append(('⚠️', 'Ha vuelto al wifi un aparato que marcasteis como desconocido: %s (%s).' % (a['sugerido'], a['ip']), 'Aparato desconocido', './'))
+        ajenos[k] = time.time()
     # Al encender el PC (o al despertar) el wifi aún no contesta bien: las primeras vueltas no cuentan como caída,
     # y un corte de internet a medias no se apunta (lo que estuvo parado fue el PC, no internet)
     if time.time() - float(est.get('ultimaVuelta') or 0) > 600: est['gracia'] = 3; est.pop('corte', None)
@@ -373,13 +414,75 @@ def tareas_de_hoy(doc, est):
 def subir(d, eventos_nuevos=(), doc=None):
     campos = {'aparatos': _val(d['aparatos']), 'pc': _val(d['pc'])}; masc = ['aparatos', 'pc']
     if 'internet' in d: campos['internet'] = _val(d['internet']); masc.append('internet')
+    if 'resumen' in d: campos['resumen'] = _val(d['resumen']); masc.append('resumen')
     if 'velocidad' in d: campos['velocidad'] = _val(d['velocidad']); masc.append('velocidad')
     if eventos_nuevos:
         lista = ((doc or {}).get('eventos') or []) + [{'t': time.strftime('%Y-%m-%dT%H:%M:%S'), 'ico': i, 'texto': t} for i, t, _, _ in eventos_nuevos]
         campos['eventos'] = _val(lista[-60:]); masc.append('eventos')
     nube('PATCH', {'fields': campos}, masc)
 
-# ── Órdenes desde el móvil (teles, probar avisos) ──
+# ── Resumen de la semana: domingos desde las 19:00 (o hasta 3 días después, si el PC estaba apagado) ──
+def duracion(m): return '%d min' % m if m < 60 else ('%.1f h' % (m / 60)).replace('.', ',').replace(',0 h', ' h')
+def resumen_semanal(d, doc, est, datos, ahora=None):
+    from datetime import datetime, timedelta
+    ahora = ahora or datetime.now()
+    dom = (ahora - timedelta(days=(ahora.weekday() + 1) % 7)).replace(hour=19, minute=0, second=0, microsecond=0)
+    if ahora < dom: dom -= timedelta(days=7)
+    clave = dom.strftime('%Y-%m-%d')
+    if est.get('resumen') == clave or ahora - dom > timedelta(days=3): return []
+    est['resumen'] = clave
+    claves = [(dom - timedelta(days=i)).strftime('%Y-%m-%d') for i in range(6, -1, -1)]
+    dias = [datos['dias'][x] for x in claves if x in datos['dias']]
+    if not dias: return []
+    def junta(campo):
+        t = {}
+        for x in dias:
+            for k, n in (x.get(campo) or {}).items(): t[k] = t.get(k, 0) + n
+        return t
+    A, pc, on, ve, apps = d['aparatos'], sum(x.get('pc', 0) for x in dias), junta('on'), junta('ve'), junta('apps')
+    cortes = [c for c in est.get('cortes') or [] if claves[0] <= c['desde'][:10] <= clave]
+    L = ['🌐 Internet: ' + ('%d corte%s, %d min en total' % (len(cortes), 's' * (len(cortes) > 1), sum(c['min'] for c in cortes)) if cortes else 'sin cortes')]
+    if ve: L.append('📺 Tele: ' + duracion(sum(ve.values())) + (' · lo más visto: ' + max(apps, key=apps.get) if apps else ''))
+    mal = []
+    for k, a in A.items():
+        if a.get('tipo') in ('camara', 'cerradura') and k in on and pc > 60:
+            p = min(100, on[k] / pc * 100)
+            if p < 95: mal.append('%s (conectada el %d %% del tiempo)' % (nombre(doc, k, a), p))
+    L.append('⚠️ Han fallado: ' + ', '.join(mal) if mal else '📷 Cámaras y puerta: bien')
+    for k, a in A.items():
+        for t in (a.get('papel') or {}).get('toner') or []:
+            if 0 <= t['nivel'] <= 20: L.append('🖨️ Poco tóner %s: %d %%' % (t['color'].lower(), t['nivel']))
+    no = sum(x.get('avisosNo', 0) for x in dias)
+    if no: L.append('🔔 Avisos sin entregar: %d' % no)
+    L.append('🖥️ PC encendido: %s en %d día%s' % (duracion(pc), len(dias), 's' * (len(dias) > 1)))
+    d['resumen'] = {'desde': claves[0], 'hasta': clave, 't': ahora.strftime('%Y-%m-%dT%H:%M:%S'), 'lineas': L}
+    return [('🗓️', ' · '.join(L), 'Resumen de la semana', './#datos')]
+
+# ── «Este móvil es mío» ──
+# El navegador del móvil se anuncia en el wifi con un nombre al azar (xxxx.local, el que usa WebRTC para no enseñar su IP).
+# El móvil nos dice ese nombre por la nube y aquí se pregunta a los aparatos del wifi quién lo tiene.
+def pregunta_mdns(ip, host):
+    nom = b''.join(bytes([len(x)]) + x.encode() for x in host.split('.')) + b'\0'
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(1.2)
+        for _ in (1, 2):
+            s.sendto(b'\0\x09\0\0\0\x01\0\0\0\0\0\0' + nom + b'\0\x01\x80\x01', (ip, 5353))
+            try: r, (de, _p) = s.recvfrom(2048)
+            except OSError: continue
+            if r[6:8] != b'\0\0' and nom[:-1].lower() in r.lower(): return de
+    return None
+def buscar_movil(host, aparatos):
+    """id del aparato que tiene ese nombre, o None."""
+    vivos = {a['ip']: k for k, a in aparatos.items() if a.get('encendido') and a.get('ip')}
+    if re.fullmatch(r'192\.168\.\d+\.\d+', host): return vivos.get(host)
+    if not re.fullmatch(r'[0-9a-f-]{36}\.local', host): return None
+    with cf.ThreadPoolExecutor(32) as ex:
+        for ip in ex.map(lambda i: pregunta_mdns(i, host), vivos):
+            if ip in vivos: return vivos[ip]
+    try: return vivos.get(socket.gethostbyname(host))   # Windows también sabe preguntar por los .local
+    except OSError: return None
+
+# ── Órdenes desde el móvil (teles, probar avisos, «este móvil es mío») ──
 def atender_ordenes(previos):
     try: ords = leer('ordenes').get('ordenes') or {}
     except Exception: return
@@ -393,6 +496,13 @@ def atender_ordenes(previos):
             elif o.get('accion') == 'probar':
                 n = avisar(leer('suscripciones'), '🏠 Mi Casa', 'Los avisos funcionan en este móvil ✅', './', 'prueba', solo=o.get('sub'))
                 res = 'aviso de prueba enviado' if n else 'no se pudo entregar el aviso'
+            elif o.get('accion') == 'soy':
+                quien = re.sub(r'\s+', ' ', str(o.get('dueno') or '')).strip()[:40]
+                k = buscar_movil(str(o.get('host') or '').lower(), dict(previos or {})) if quien else None
+                if k:
+                    nube('PATCH', {'fields': {'nombres': _val({k: {'dueno': quien, 'conf': 'nuestro'}})}}, ('nombres.`%s`.dueno' % k, 'nombres.`%s`.conf' % k))
+                    res = 'listo: este móvil es de ' + quien
+                else: res = 'no encuentro este móvil en el wifi de casa'
             else:
                 a = (previos or {}).get(o.get('aparato')) or {}
                 if a.get('tipo') == 'tele' and a.get('ip'):
@@ -404,7 +514,7 @@ def atender_ordenes(previos):
                 else: res = 'ese aparato no se puede manejar'
         except Exception as ex: res = 'no se pudo: %s' % ex
         contar('ordenesNo' if res.startswith(('no ', 'ese ')) else 'ordenesOk')
-        log('Orden %s: %s → %s' % (o.get('accion'), o.get('aparato', ''), res))
+        log('Orden %s: %s → %s' % (o.get('accion'), o.get('aparato', ''), res.split(':')[0] if o.get('accion') == 'soy' else res))
         try: nube('PATCH', {'fields': {'ultimaOrden': _val({'id': oid, 'texto': res, 't': time.strftime('%Y-%m-%dT%H:%M:%S')})}}, ('ordenes.' + oid, 'ultimaOrden'))
         except Exception as ex: log('No pude responder a la orden: %r' % ex)
 
@@ -464,6 +574,8 @@ def una_vuelta(previos, est):
     except Exception: doc = ULTIMO_DOC   # sin internet: se sigue mirando la casa y se apunta el corte
     completar(d['aparatos'], doc)
     ev = revisar_eventos(d, doc, est) + tareas_de_hoy(doc, est)
+    try: ev += resumen_semanal(d, doc, est, DATOS_HOY)
+    except Exception as ex: log('Resumen de la semana: %r' % ex)
     vel = velocidad_del_dia(doc, est)
     if vel: d['velocidad'] = vel
     copia_semanal(est)
@@ -477,7 +589,8 @@ def una_vuelta(previos, est):
         log('Sin nube ahora (%s): %d aviso(s) guardados para luego' % (type(ex).__name__, len(pend)))
         pend = []
     for ico, texto, titulo, url in pend:
-        log('Aviso: ' + texto); avisar(doc, ico + ' ' + titulo, texto, url)
+        log('Aviso: ' + texto); avisar(doc, ico + ' ' + titulo, texto, url, est=est)
+    if d['pc']['internetMs'] >= 0: soltar_guardados(doc, est)
     try: estadisticas(d, est, DATOS_HOY)
     except Exception as ex: log('Estadísticas: %r' % ex)
     guardar_estado(est)

@@ -102,6 +102,17 @@
   .cambio { margin: 10px 0 0; }
   @media (prefers-color-scheme: dark) { .btn:not(.sec), nav button.on, .item.hecho .caja { color: #10261b; } }
   .grupo-n { font-size: 13px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; margin: 4px 0 2px; }
+  .plega { padding: 0; } .plega > details > summary { display: flex; align-items: center; gap: 10px; padding: 14px 16px; list-style: none; }
+  .plega > details > summary::-webkit-details-marker { display: none; }
+  .plega summary .t { flex: 1; min-width: 0; } .plega summary .r { color: var(--muted); font-weight: 400; font-size: 14px; text-align: right; } .plega summary .r.mal { color: var(--bad); font-weight: 600; }
+  .plega > details > summary::after { content: '›'; color: var(--muted); font-size: 20px; line-height: 1; transition: transform .15s; } .plega > details[open] > summary::after { transform: rotate(90deg); }
+  .plega .dentro { padding: 0 16px 12px; border-top: 1px solid var(--line); }
+  .dos { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; } .dos .btn { padding: 12px 8px; }
+  .opciones { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 12px; } .opciones button { border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: 99px; padding: 10px 14px; font: inherit; font-size: 15px; cursor: pointer; }
+  .opciones button.on { background: var(--brand); border-color: var(--brand); color: #fff; }
+  .hoja { max-height: 92vh; overflow: auto; }
+  .sino { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); color: var(--text); font-size: 16px; } .sino input { width: 24px; height: 24px; margin: 0; flex: none; accent-color: var(--brand); }
+  @media (prefers-color-scheme: dark) { .opciones button.on { color: #10261b; } }
 </style>
 </head>
 <body>
@@ -130,9 +141,9 @@
 // y familias/<id>/appdata/impresora-3d (la app de la impresora). Clave familiar: la misma del calendario.
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const APP_VERSION = '1.7';
+const APP_VERSION = '1.8';
 const VAPID = 'BBJK4Mqt-a0rIEX-VSPtNQmbtV4ZwLSOw2efJDFBTfN4-9i1Pmr4sNIvOb5RjEmDPmtS44OIr8s99a2-3BLTHy8';
-const VACIO = { aparatos: {}, pc: null, nombres: {}, compra: {}, tareas: {}, eventos: [], internet: {}, suscripciones: {}, ultimaOrden: null, velocidad: [] };
+const VACIO = { aparatos: {}, pc: null, nombres: {}, compra: {}, tareas: {}, eventos: [], internet: {}, suscripciones: {}, ultimaOrden: null, velocidad: [], resumen: null };
 let CAL = null, TIEMPO = null;
 let C = Object.assign({}, VACIO), I3D = null;
 try { C = Object.assign({}, VACIO, JSON.parse(localStorage.getItem('micasa_copia')) || {}); } catch (e) {}
@@ -176,7 +187,10 @@ function poner(sel, h) {
   c.innerHTML = h; PUESTO[sel] = h;
   c.querySelectorAll('details').forEach(d => { if (ab.includes(d.dataset.k)) d.open = true; });
 }
-function pintar() { pintarCasa(); pintarCompra(); pintarTareas(); pintarAvisos(); pintarDatos(); }
+function pintar() {
+  document.querySelectorAll('[data-vivo]').forEach(x => { const a = C.aparatos[x.dataset.vivo]; if (a) x.textContent = a.encendido ? '🟢 conectado' : '⚪ desconectado'; });
+  pintarCasa(); pintarCompra(); pintarTareas(); pintarAvisos(); pintarDatos();
+}
 
 let moviendoVol = false;   // mientras arrastras el volumen no se redibuja
 function pintarCasa() {
@@ -200,33 +214,29 @@ function pintarCasa() {
   if (pc && vivo && !pc.version) h += `<div class="card aviso"><b>🔄 Reinicia el PC una vez</b><p class="muted" style="margin:4px 0 0">Así empieza a usar el programa nuevo: estadísticas y menos falsas alarmas. Si estás imprimiendo desde el PC, espera a que acabe.</p></div>`;
   av.forEach(([c, t]) => h += `<div class="card aviso ${c}">${t}</div>`);
 
+  // Aparatos que el PC no había visto nunca: se quedan aquí hasta que alguien diga si son de casa
+  ids.filter(id => A[id].nuevo && !conf(id) && !conNombre(id)).slice(0, 5).forEach(id => h += `<div class="card aviso"><b>🆕 Aparato nuevo en el wifi</b>
+    <p class="muted" style="margin:4px 0 0">${A[id].icono} ${esc(A[id].sugerido)} · ${esc(A[id].ip)}${A[id].fabricante ? ' · ' + esc(A[id].fabricante) : ''} · entró ${hace(A[id].nuevo)}</p>
+    <div class="dos"><button class="btn" onclick="esNuestro('${id}')">👍 Es nuestro</button><button class="btn sec" onclick="noConozco('${id}')">❓ No lo conozco</button></div></div>`);
+  ids.filter(id => conf(id) === 'ajeno' && A[id].encendido).forEach(id => h += `<div class="card aviso malo"><b>⚠️ Hay un aparato desconocido en el wifi</b>
+    <p class="muted" style="margin:4px 0 0">${A[id].icono} ${esc(A[id].sugerido)} · ${esc(A[id].ip)}. Si nadie de casa sabe qué es, cambia la contraseña del wifi en la app de Xiaomi Home: así sale.</p>
+    <button class="btn sec ancho" onclick="esNuestro('${id}')">👍 Ya sé qué es</button></div>`);
+
   h += `<div class="chips">
     <div class="chip"><span>Internet</span><b>${!pc ? '—' : pc.internetMs < 0 ? '❌' : '✅'}</b><span>${pc && pc.internetMs >= 0 ? pc.internetMs + ' ms' : ''}</span></div>
     <div class="chip"><span>Encendidos</span><b>${enc.length - moviles.length}</b><span>aparatos</span></div>
     <div class="chip"><span>Móviles</span><b>${moviles.length}</b><span>conectados</span></div></div>`;
-  h += tarjetaTiempo() + tarjetaCalendario() + `<h2>📱 Apps de la familia</h2><div class="apps">${APPS.map(([i, n, u]) => `<a href="${u}"><span>${i}</span>${n}</a>`).join('')}</div>`;
 
-  // Impresora 3D (de su propia app)
-  const V = I3D && I3D.envivo, imp3 = ids.find(id => A[id].tipo === '3d');
-  const pend = I3D ? Object.values(I3D.impresiones || {}).filter(p => !p.ok).length : 0;
-  if (imp3 || I3D) {
-    let t3 = A[imp3] && A[imp3].encendido ? '🟢 Encendida' : '⚫ Apagada';
-    if (V && V.trabajo && (Date.now() - new Date(V.visto)) < 5 * 60e3) t3 = `🖨️ Imprimiendo ${esc(V.trabajo.nombre)} · <b>${V.trabajo.progreso}%</b>`;
-    h += `<h2>🧊 Impresora 3D</h2><div class="card"><div>${t3}</div>${pend ? `<p class="muted" style="margin:6px 0 0">${pend} impresión${pend > 1 ? 'es' : ''} esperando ✅ o ❌</p>` : ''}
-      <a class="btn sec ancho" href="https://elguaro433.github.io/impresora-3d/">Abrir la app de la impresora 3D ›</a></div>`;
-  }
+  const falta = sinNombreIds().length;
+  if (falta) h += `<div class="card" style="margin-top:12px"><b>✏️ ${falta} aparato${falta > 1 ? 's' : ''} sin nombre</b><p class="muted" style="margin:4px 0 0">Te los enseño uno a uno y tocas qué es.</p><button class="btn ancho" onclick="asistente()">Empezar</button></div>`;
+  if (pc && !yaMio() && navigator.maxTouchPoints > 0) h += `<div class="card" style="margin-top:12px"><b>📱 ¿De quién es este móvil?</b><p class="muted" style="margin:4px 0 0">Dilo una vez, estando en el wifi de casa, y saldrá con su nombre.</p><button class="btn sec ancho" onclick="soyYo()">Este móvil es mío</button></div>`;
 
-  // Impresora de papel
-  ids.filter(id => A[id].papel).forEach(id => {
-    const P = A[id].papel;
-    h += `<h2>🖨️ ${esc(nombreDe(id, A[id]))}</h2><div class="card${A[id].encendido ? '' : ' apagado'}"><div class="muted" style="margin-bottom:6px">${esc(P.modelo)} · ${A[id].encendido ? esc(P.estado || 'encendida') : 'apagada'}</div>
-      ${(P.toner || []).map(t => `<div class="toner"><span>${esc(t.color)}</span><div class="barra"><i style="width:${Math.max(0, t.nivel)}%;background:${t.hex === '#000000' ? 'var(--text)' : esc(t.hex)}"></i></div><b>${t.nivel >= 0 ? t.nivel + '%' : '?'}</b></div>`).join('')}</div>`;
-  });
-
-  // Teles
-  const teles = ids.filter(id => A[id].tipo === 'tele');
-  if (teles.length) {
-    h += `<h2>📺 Teles</h2><div class="card">` + teles.map(id => {
+  // Lo que está pasando ahora
+  const V = I3D && I3D.envivo, imp3 = ids.find(id => A[id].tipo === '3d'), pend = I3D ? Object.values(I3D.impresiones || {}).filter(p => !p.ok).length : 0;
+  const imprime = V && V.trabajo && (Date.now() - new Date(V.visto)) < 5 * 60e3;
+  if (imprime) h += `<h2>🧊 Impresora 3D</h2><div class="card">🖨️ Imprimiendo ${esc(V.trabajo.nombre)} · <b>${V.trabajo.progreso}%</b><div class="barra" style="margin-top:8px"><i style="width:${+V.trabajo.progreso || 0}%;background:var(--brand)"></i></div></div>`;
+  const teles = ids.filter(id => A[id].tipo === 'tele'), viendo = teles.filter(id => A[id].encendido && A[id].tele && A[id].tele.app);
+  const telesHTML = teles => teles.map(id => {
       const a = A[id], T = a.tele;
       const que = !a.encendido ? 'apagada' : !T ? 'encendida' : T.app ? `▶️ <strong>${esc(T.app)}</strong>${T.texto && T.texto !== T.app ? ' · ' + esc(T.texto) : ''}` : 'sin ver nada';
       const vol = a.encendido && T ? ` · 🔊 ${T.silencio ? 'silencio' : T.volumen + '%'}` : '';
@@ -235,36 +245,114 @@ function pintarCasa() {
         <button onclick="orden('${id}','bajar')" title="Bajar volumen">🔉</button><button onclick="orden('${id}','subir')" title="Subir volumen">🔊</button>
         <button onclick="orden('${id}','silencio')" title="Silencio">🔇</button><button onclick="orden('${id}','parar')" title="Parar">⏹️</button></div>
         <div class="vol"><span>🔊</span><input type="range" min="0" max="100" step="5" value="${+T.volumen || 0}" aria-label="Volumen" onpointerup="setTimeout(()=>moviendoVol=false,400)" onpointercancel="moviendoVol=false" onblur="moviendoVol=false" oninput="moviendoVol=true;this.nextElementSibling.textContent=this.value+'%'" onchange="moviendoVol=false;orden('${id}','volumen',+this.value)"><b>${+T.volumen || 0}%</b></div>` : '');
-    }).join('') + `</div>`;
-  }
+    }).join('');
+  if (viendo.length) h += `<h2>📺 Ahora en la tele</h2><div class="card">${telesHTML(viendo)}</div>`;
 
-  // Resto por grupos
+  h += tarjetaCalendario() + tarjetaTiempo() + `<h2>📱 Apps de la familia</h2><div class="apps">${APPS.map(([i, n, u]) => `<a href="${u}"><span>${i}</span>${n}</a>`).join('')}</div>`;
+
+  // Todo lo demás, plegado: en la línea se ve el resumen y al tocarla se abre
+  h += `<h2>🏠 Aparatos de casa</h2>`;
+  const estado = id => (A[id].encendido ? 'conectado' : 'desconectado · ' + hace(A[id].visto)) + (conf(id) === 'ajeno' ? ' · ❓ desconocido' : '');
+  const orden2 = l => l.slice().sort((x, y) => (A[y].encendido - A[x].encendido) || nombreDe(x, A[x]).localeCompare(nombreDe(y, A[y])));
+  const cuantos = l => { const n = l.filter(id => A[id].encendido).length; return l.length === 1 ? (n ? 'conectado' : 'desconectado') : `${n} de ${l.length}`; };
+  const resto = teles.filter(id => !viendo.includes(id));
+  if (resto.length) h += plega('teles', '📺 Teles', resto.some(id => A[id].encendido) ? 'sin ver nada' : 'apagadas', telesHTML(resto));
   GRUPOS.filter(([g]) => !['tele', '3d', 'impresora'].includes(g)).forEach(([g, tit]) => {
-    const lista = ids.filter(id => A[id].tipo === g).sort((x, y) => (A[y].encendido - A[x].encendido) || nombreDe(x, A[x]).localeCompare(nombreDe(y, A[y])));
-    if (!lista.length) return;
-    h += `<h2>${tit}</h2><div class="card">` + lista.map(id => fila(id, A[id], A[id].encendido ? 'conectado' : 'desconectado · ' + hace(A[id].visto))).join('') + `</div>`;
+    const lista = orden2(ids.filter(id => A[id].tipo === g)); if (!lista.length) return;
+    const mal = ['camara', 'cerradura'].includes(g) && vivo && lista.some(id => !A[id].encendido && A[id].caida !== false);
+    h += plega('g-' + g, tit, cuantos(lista), lista.map(id => fila(id, A[id], estado(id))).join(''), mal);
   });
-  const todosMov = ids.filter(id => A[id].tipo === 'movil');
-  const conDueno = ids.filter(duenoDe).sort((x, y) => duenoDe(x).localeCompare(duenoDe(y)) || (A[y].encendido - A[x].encendido));
-  h += `<h2>👥 De quién es cada aparato</h2><div class="card">` + (conDueno.length ? [...new Set(conDueno.map(duenoDe))].map(p => {
-    const suyos = conDueno.filter(id => duenoDe(id) === p);
-    return `<p class="muted" style="margin:8px 0 0"><b>${esc(p)}</b> · ${suyos.filter(id => A[id].encendido).length} de ${suyos.length} conectado${suyos.length > 1 ? 's' : ''}</p>` + suyos.map(id => fila(id, A[id], A[id].encendido ? 'conectado' : 'desconectado · ' + hace(A[id].visto))).join('');
-  }).join('') : `<p class="muted" style="margin:0">Toca un móvil de la lista de abajo y escribe de quién es. Solo hay que hacerlo una vez.</p>`) + `</div>`;
-  const mov = todosMov.filter(id => !duenoDe(id) && !(C.nombres[id] || {}).nombre).sort((x, y) => (A[y].encendido - A[x].encendido) || String(A[y].visto).localeCompare(String(A[x].visto)));
-  const movNombre = todosMov.filter(id => !duenoDe(id) && (C.nombres[id] || {}).nombre);
-  if (movNombre.length) h += `<h2>📱 Otros móviles y ordenadores</h2><div class="card">` + movNombre.map(id => fila(id, A[id], A[id].encendido ? 'conectado' : hace(A[id].visto))).join('') + `</div>`;
-  if (mov.length) h += `<h2>📱 Móviles y ordenadores sin dueño</h2><div class="card"><details data-k="mov"><summary>${mov.length} por identificar · ${mov.filter(id => A[id].encendido).length} conectados ahora</summary>` + mov.map(id => fila(id, A[id], A[id].encendido ? 'conectado' : hace(A[id].visto))).join('') + `</details></div>`;
+  if (imp3 || I3D) h += plega('3d', '🧊 Impresora 3D', imprime ? V.trabajo.progreso + '%' : A[imp3] && A[imp3].encendido ? 'encendida' : 'apagada',
+    `${pend ? `<p class="muted" style="margin:10px 0 0">${pend} impresión${pend > 1 ? 'es' : ''} esperando ✅ o ❌</p>` : ''}<a class="btn sec ancho" href="https://elguaro433.github.io/impresora-3d/">Abrir la app de la impresora 3D ›</a>`);
+  ids.filter(id => A[id].papel).forEach(id => {
+    const P = A[id].papel, niv = (P.toner || []).map(t => t.nivel).filter(n => n >= 0), min = niv.length ? Math.min(...niv) : null;
+    h += plega('p-' + id, '🖨️ ' + esc(nombreDe(id, A[id])), min == null ? (A[id].encendido ? 'encendida' : 'apagada') : 'tóner más bajo ' + min + '%', `<div class="muted" style="margin:10px 0 6px">${esc(P.modelo)} · ${A[id].encendido ? esc(P.estado || 'encendida') : 'apagada'}</div>
+      ${(P.toner || []).map(t => `<div class="toner"><span>${esc(t.color)}</span><div class="barra"><i style="width:${Math.max(0, t.nivel)}%;background:${t.hex === '#000000' ? 'var(--text)' : esc(t.hex)}"></i></div><b>${t.nivel >= 0 ? t.nivel + '%' : '?'}</b></div>`).join('')}`, min != null && min <= 20);
+  });
 
-  const sinNombre = ids.filter(id => ['enchufe', 'inteligente', 'otro', 'camara'].includes(A[id].tipo) && !(C.nombres[id] || {}).nombre);
-  if (sinNombre.length) h += `<h2>✏️ Ponles nombre</h2><div class="card"><details data-k="nombres"><summary>${sinNombre.length} aparato${sinNombre.length > 1 ? 's' : ''} sin nombre</summary><p class="muted">Con nombre, los avisos y las estadísticas se entienden mejor.</p>` + sinNombre.map(id => fila(id, A[id], A[id].encendido ? 'conectado' : 'desconectado')).join('') + `</details></div>`;
+  // Personas y móviles
+  h += `<h2>👥 De quién es cada aparato</h2>`;
+  const conDueno = ids.filter(duenoDe);
+  [...new Set(conDueno.map(duenoDe))].sort((x, y) => x.localeCompare(y)).forEach(p => { const suyos = orden2(conDueno.filter(id => duenoDe(id) === p)); h += plega('d-' + esc(p), '👤 ' + esc(p), cuantos(suyos), suyos.map(id => fila(id, A[id], estado(id))).join('')); });
+  const todosMov = ids.filter(id => A[id].tipo === 'movil' && !duenoDe(id)), movNombre = orden2(todosMov.filter(id => C.nombres[id] && C.nombres[id].nombre)), mov = todosMov.filter(id => !movNombre.includes(id)).sort((x, y) => (A[y].encendido - A[x].encendido) || String(A[y].visto).localeCompare(String(A[x].visto)));
+  if (movNombre.length) h += plega('movn', '📱 Otros móviles y ordenadores', cuantos(movNombre), movNombre.map(id => fila(id, A[id], estado(id))).join(''));
+  if (mov.length) h += plega('mov', '📱 Móviles sin dueño', cuantos(mov), mov.map(id => fila(id, A[id], estado(id))).join(''));
+  h += `<button class="btn sec ancho" onclick="soyYo()" style="margin-bottom:12px">📱 Este móvil es mío</button>`;
+
   const ocultos = Object.keys(A).filter(oculto);
-  h += `<div class="card" style="margin-top:22px"><details data-k="info"><summary>ℹ️ Cómo funciona</summary><p class="muted">El ordenador de casa mira el wifi cada 2 minutos y lo apunta aquí. Toca cualquier aparato para ponerle nombre, dueño y sala.</p>
+  h += `<div class="card" style="margin-top:22px"><details data-k="info"><summary>ℹ️ Cómo funciona</summary><p class="muted">El ordenador de casa mira el wifi cada 2 minutos y lo apunta aquí. Abre un grupo y toca cualquier aparato para ponerle nombre, dueño y sala.</p>
     <p class="muted">De cada persona solo se ve si su aparato está conectado <b>ahora</b> o cuándo se vio por última vez. No se guarda un historial, y lo ve toda la familia que tenga la clave. Un móvil dormido puede salir como desconectado.</p>
     <p class="muted">La app <b>mira</b> qué está encendido, el tóner de la HP y la impresora 3D, y <b>maneja las teles</b> (pausa, volumen, parar). Las órdenes las hace el PC: tardan unos segundos y solo funcionan con el PC encendido. Para <b>encender y apagar</b> enchufes o ver las cámaras hace falta conectar tu cuenta de Xiaomi, Tuya o Ezviz (lo haces tú, una vez).</p>
     ${ocultos.length ? `<p class="muted">${ocultos.length} aparato(s) ocultos. <a href="#" onclick="mostrarOcultos();return false">Volver a mostrarlos</a></p>` : ''}
     ${pc && pc.copia ? `<p class="muted">💾 Copia de seguridad de todas las apps en el PC: ${hora(pc.copia)} (una por semana, se guardan 3 meses).</p>` : ''}
     <p class="muted">Versión ${APP_VERSION} · <a href="#" onclick="cambiarClave();return false">cambiar clave</a></p></details></div>`;
   poner('#casa', h);
+}
+
+function plega(k, tit, res, dentro, mal) { return `<div class="card plega"><details data-k="${k}"><summary><span class="t">${tit}</span><span class="r${mal ? ' mal' : ''}">${res}</span></summary><div class="dentro">${dentro}</div></details></div>`; }
+const conf = id => C.nombres[id] && C.nombres[id].conf;
+const conNombre = id => !!(C.nombres[id] && (C.nombres[id].nombre || C.nombres[id].dueno));
+const sinNombreIds = () => Object.keys(C.aparatos || {}).filter(id => ['enchufe', 'inteligente', 'otro', 'camara', 'altavoz', 'consola'].includes(C.aparatos[id].tipo) && !oculto(id) && !conNombre(id) && conf(id) !== 'ajeno');
+function esNuestro(id) { guardarNombre(id, Object.assign({}, C.nombres[id], { conf: 'nuestro' })); editar(id); }
+function noConozco(id) { guardarNombre(id, Object.assign({}, C.nombres[id], { conf: 'ajeno' })); toast('Apuntado. Pregunta en casa; si no es de nadie, cambia la contraseña del wifi.'); }
+
+// ── Asistente: los aparatos sin nombre, uno a uno ──
+const IDEAS = { enchufe: ['TV sala', 'Calefacción sala', 'Calefacción habitación niños', 'Ventilador baño', 'Impresora 3D', 'Lámpara'], camara: ['Cámara entrada', 'Cámara sala', 'Cámara pasillo', 'Cámara habitación'],
+  altavoz: ['Alexa sala', 'Alexa cocina', 'Alexa dormitorio', 'Alexa habitación niños'], consola: ['Nintendo Switch', 'PlayStation'] };
+IDEAS.inteligente = [...IDEAS.enchufe, 'Robot aspirador', 'Báscula']; IDEAS.otro = ['Robot aspirador', 'Báscula', 'Ordenador', 'Tablet', 'Tele'];
+function asistente() {
+  const lista = sinNombreIds().sort((x, y) => C.aparatos[y].encendido - C.aparatos[x].encendido), total = lista.length; let i = 0, hechos = 0;
+  const v = document.createElement('div'); v.className = 'velo'; document.body.appendChild(v);
+  const paso = () => {
+    if (i >= total) { v.remove(); return toast(hechos ? `¡Listo! ${hechos} con nombre 👍` : 'Puedes seguir cuando quieras.'); }
+    const id = lista[i], a = C.aparatos[id], usados = Object.values(C.nombres).map(n => n && n.nombre), ideas = (IDEAS[a.tipo] || IDEAS.otro).filter(x => !usados.includes(x));
+    v.innerHTML = `<form class="hoja"><div class="muted">${i + 1} de ${total}</div><h3 style="margin-top:2px">${a.icono} ${esc(a.sugerido)}</h3>
+      <p class="muted" style="margin:0 0 10px"><span data-vivo="${id}">${a.encendido ? '🟢 conectado' : '⚪ desconectado'}</span> · ${esc(a.fabricante || a.red || 'sin fabricante')} · ${esc(a.ip)}</p>
+      <div class="opciones">${ideas.map(x => `<button type="button" data-i>${esc(x)}</button>`).join('')}</div>
+      <label>O escríbelo tú</label><input name="nombre" autocomplete="off" placeholder="Nombre">
+      <p class="muted" style="margin:0">🔎 ¿No sabes cuál es? Desenchufa el que creas y espera: si es él, arriba pondrá «desconectado» en unos 5 minutos.</p>
+      <button class="btn ancho">Guardar y seguir</button><div class="dos"><button type="button" class="btn sec" data-s>No lo sé, siguiente</button><button type="button" class="btn sec" data-c>Dejarlo aquí</button></div></form>`;
+    const f = v.querySelector('form'), g = n => { if (!n) return toast('Elige un nombre o pulsa «No lo sé»'); guardarNombre(id, Object.assign({}, C.nombres[id], { nombre: n, conf: 'nuestro' })); hechos++; i++; paso(); };
+    f.querySelectorAll('[data-i]').forEach(b => b.onclick = () => g(b.textContent));
+    f.onsubmit = e => { e.preventDefault(); g(f.nombre.value.trim()); };
+    f.querySelector('[data-s]').onclick = () => { i++; paso(); };
+    f.querySelector('[data-c]').onclick = () => { i = total; paso(); };
+  };
+  paso(); contarUso('nombres');
+}
+
+// ── «Este móvil es mío»: el navegador da un nombre al azar (xxxx.local) que solo vale en este wifi; el PC busca qué aparato lo tiene ──
+let soyPend = null;
+const yaMio = () => { try { return !!localStorage.getItem('micasa_mio'); } catch (e) { return false; } };
+function nombreEnWifi(con) {
+  return new Promise(res => {
+    const t = setTimeout(() => res(null), 6000);
+    con.onicecandidate = e => { const m = e.candidate && / (\S+) \d+ typ host/.exec(e.candidate.candidate); if (m && (/^[0-9a-f-]{36}\.local$/i.test(m[1]) || /^192\.168\./.test(m[1]))) { clearTimeout(t); res(m[1].toLowerCase()); } };
+    con.createDataChannel('x'); con.createOffer().then(o => con.setLocalDescription(o)).catch(() => { clearTimeout(t); res(null); });
+  });
+}
+async function soyYo() {
+  if (!db || !FAM) return toast('Sin conexión');
+  if (!pcVivo()) return toast('💤 El PC está apagado: enciéndelo y prueba otra vez');
+  if (!window.RTCPeerConnection) return toast('Este navegador no puede. Tócalo en la lista y escribe de quién es.');
+  if (soyPend) return;
+  const sub = (C.suscripciones || {})[MI_SUB()], quien = (prompt('¿De quién es este móvil?', sub && !/^(iPhone|Móvil)$/.test(sub.nombre) ? sub.nombre : '') || '').trim();
+  if (!quien) return;
+  const v = document.createElement('div'); v.className = 'velo'; v.innerHTML = `<div class="hoja"><h3>🔎 Buscando este móvil en el wifi…</h3><p class="muted">Tarda menos de un minuto. No cierres la app ni bloquees el móvil.</p></div>`; document.body.appendChild(v);
+  const con = new RTCPeerConnection({ iceServers: [] }), id = nuevoId('o');
+  soyPend = { id, quien, fin: t => { if (t) try { localStorage.setItem('micasa_mio', '-'); } catch (e) {} clearTimeout(soyPend.t); soyPend = null; con.close(); v.remove(); t && alert(t); } };
+  const NO = 'No he podido encontrarlo. Mira que este móvil esté en el wifi de casa y sin VPN, y prueba otra vez.\n\nSi sigue sin salir, abre «Móviles sin dueño», tócalo y escribe de quién es.';
+  soyPend.t = setTimeout(() => soyPend && soyPend.fin(NO), 75000); soyPend.no = NO;
+  const host = await nombreEnWifi(con);
+  if (!soyPend) return;
+  if (!host) return soyPend.fin(NO);
+  docRef().set({ ordenes: { [id]: { accion: 'soy', host, dueno: quien, t: new Date().toISOString() } } }, { merge: true }).catch(e => soyPend && soyPend.fin('No se pudo: ' + e.message));
+}
+function respuestaSoy() {
+  const u = C.ultimaOrden; if (!soyPend || !u || u.id !== soyPend.id) return;
+  const bien = /^listo/.test(u.texto), q = soyPend.quien;
+  if (bien) try { localStorage.setItem('micasa_mio', q); } catch (e) {}
+  soyPend.fin(bien ? '' : soyPend.no); if (bien) toast('👍 Este móvil ya sale como de ' + q);
 }
 
 function fila(id, a, sub) {
@@ -293,7 +381,7 @@ function editar(id) {
   v.onclick = e => { if (e.target === v) v.remove(); };
   f.querySelector('[data-c]').onclick = () => v.remove();
   f.querySelector('[data-o]').onclick = () => { guardarNombre(id, Object.assign({}, n, { oculto: true })); v.remove(); };
-  f.onsubmit = e => { e.preventDefault(); guardarNombre(id, { nombre: f.nombre.value.trim(), dueno: f.dueno.value.trim(), sala: f.sala.value.trim() }); v.remove(); };
+  f.onsubmit = e => { e.preventDefault(); guardarNombre(id, { ...C.nombres[id], ...(f.nombre.value.trim() || f.dueno.value.trim() ? { conf: 'nuestro' } : {}), nombre: f.nombre.value.trim(), dueno: f.dueno.value.trim(), sala: f.sala.value.trim() }); v.remove(); };
 }
 function guardarNombre(id, o) {
   C.nombres = Object.assign({}, C.nombres, { [id]: o }); copia(); pintar();
@@ -441,12 +529,22 @@ function tarjetasInternet() {
   }
   return h;
 }
+const CATS = [['camara', '📷 Cámaras y puerta desconectadas'], ['nuevo', '🆕 Aparatos nuevos en el wifi'], ['3d', '🧊 Impresora 3D terminada'], ['internet', '🌐 Cortes de internet'], ['toner', '🖨️ Poco tóner'], ['tareas', '📋 Tareas del día'], ['resumen', '🗓️ Resumen de la semana']];
+function ajustesAvisos(sid) {
+  const s = C.suscripciones[sid], no = s.no || [], q = s.silencio, horas = x => Array.from({ length: 24 }, (_, i) => `<option value="${i}"${+x === i ? ' selected' : ''}>${String(i).padStart(2, '0')}:00</option>`).join('');
+  return `<h3 style="margin:18px 0 6px;font-size:16px">Qué avisos quieres en este móvil</h3>${CATS.map(([k, t]) => `<label class="sino"><input type="checkbox" ${no.includes(k) ? '' : 'checked'} onchange="catAviso('${k}',this.checked)">${t}</label>`).join('')}
+    <label class="sino"><input type="checkbox" ${q ? 'checked' : ''} onchange="silencio(this.checked?{de:22,a:8}:null)">🌙 No molestar por la noche</label>
+    ${q ? `<div class="dos" style="margin-top:0"><label>Desde<select onchange="silencio({de:+this.value,a:${+q.a}})">${horas(q.de)}</select></label><label>Hasta<select onchange="silencio({de:${+q.de},a:+this.value})">${horas(q.a)}</select></label></div><p class="muted" style="margin:0">Lo que pase en esas horas te llega junto al terminar.</p>` : ''}`;
+}
+function guardarSub(o) { const sid = MI_SUB(); C.suscripciones = Object.assign({}, C.suscripciones, { [sid]: Object.assign({}, C.suscripciones[sid], o) }); copia(); pintarAvisos(); if (db && FAM) docRef().set({ suscripciones: { [sid]: o } }, { merge: true }).catch(e => toast('No se pudo guardar: ' + e.message)); }
+function catAviso(k, si) { const no = (C.suscripciones[MI_SUB()].no || []).filter(x => x !== k); if (!si) no.push(k); guardarSub({ no }); }
+function silencio(q) { guardarSub({ silencio: q }); }
 function pintarAvisos() {
   const sid = MI_SUB(), activo = sid && C.suscripciones && C.suscripciones[sid] && typeof Notification !== 'undefined' && Notification.permission === 'granted';
   const subs = Object.values(C.suscripciones || {});
   let h = `<h2>🔔 Avisos en el móvil</h2><div class="card">`;
-  if (activo) h += `<b>✅ Este móvil recibe avisos</b><p class="muted" style="margin:6px 0 0">Te avisa de: impresora 3D terminada, cámara desconectada, internet que vuelve tras un corte, aparato nuevo en el wifi, poco tóner y las tareas del día.</p>
-    <button class="btn sec ancho" onclick="probarAviso()">📨 Mandar un aviso de prueba</button><button class="btn sec ancho" onclick="quitarAvisos()">🔕 Dejar de recibir avisos aquí</button>`;
+  if (activo) h += `<b>✅ Este móvil recibe avisos</b>
+    <button class="btn sec ancho" onclick="probarAviso()">📨 Mandar un aviso de prueba</button><button class="btn sec ancho" onclick="quitarAvisos()">🔕 Dejar de recibir avisos aquí</button>` + ajustesAvisos(sid);
   else if (esIOS && !instalada) h += `<b>Primero, pon la app en la pantalla de inicio</b><p class="muted" style="margin:6px 0 0">En el iPhone los avisos solo funcionan con la app instalada: en Safari toca <b>Compartir</b> (el cuadrado con la flecha) → <b>Añadir a pantalla de inicio</b>. Luego ábrela desde el icono y vuelve aquí.</p>`;
   else if (!('PushManager' in window)) h += `<b>Este navegador no permite avisos</b><p class="muted" style="margin:6px 0 0">Prueba en Safari (iPhone, con la app en la pantalla de inicio) o en Chrome.</p>`;
   else h += `<b>Recibe avisos aunque la app esté cerrada</b><p class="muted" style="margin:6px 0 0">Impresora 3D terminada, cámara desconectada, internet que vuelve, aparato nuevo en el wifi, poco tóner y las tareas del día.</p><button class="btn ancho" onclick="activarAvisos()">🔔 Activar avisos en este móvil</button>`;
@@ -526,6 +624,8 @@ function pintarDatos() {
   if (DATOS && DATOS.error) h += caja('No se pudieron leer las estadísticas. <a href="#" onclick="cargarDatos(true);return false">Probar otra vez</a>');
   else if (!con.length) h += caja(DATOS ? '<b>Aún no hay datos de los aparatos</b><p class="muted" style="margin:4px 0 0">El PC los va apuntando desde hoy. Vuelve dentro de un rato.</p>' : '<span class="muted">Cargando…</span>');
 
+  const RS = C.resumen;
+  if (RS && RS.lineas) h += `<h2>🗓️ Resumen de la semana</h2>` + caja(`<div class="muted" style="margin-bottom:6px">Del ${RS.desde.slice(8)}/${RS.desde.slice(5, 7)} al ${RS.hasta.slice(8)}/${RS.hasta.slice(5, 7)}</div>${RS.lineas.map(x => `<div style="padding:4px 0">${esc(x)}</div>`).join('')}`);
   // Funcionamiento
   if (con.length) {
     const net = (T.netOk || 0) + (T.netNo || 0), av = (T.avisosOk || 0) + (T.avisosNo || 0), or = (T.ordenesOk || 0) + (T.ordenesNo || 0);
@@ -558,7 +658,7 @@ function pintarDatos() {
 
   // Uso de la app
   const U = {}; dias.forEach(d => Object.entries(((DATOS && DATOS.uso) || {})[d] || {}).forEach(([k, n]) => U[k] = (U[k] || 0) + n));
-  const NU = { casa: '🏠 Casa', compra: '🛒 Compra', tareas: '📋 Tareas', avisos: '🔔 Avisos', datos: '📊 Datos', mando: '📺 Mando de la tele', apuntar: '✏️ Apuntar en la compra', tarea: '✅ Tareas hechas' };
+  const NU = { casa: '🏠 Casa', compra: '🛒 Compra', tareas: '📋 Tareas', avisos: '🔔 Avisos', datos: '📊 Datos', mando: '📺 Mando de la tele', apuntar: '✏️ Apuntar en la compra', tarea: '✅ Tareas hechas', nombres: '✏️ Poner nombres' };
   const u = Object.entries(U).filter(([k]) => NU[k]).sort((x, y) => y[1] - x[1]);
   if (u.length) h += `<h2>📱 Uso de esta app</h2>` + caja(barras(u.map(([k, n]) => [NU[k], n]), n => nf(n) + (n === 1 ? ' vez' : ' veces')) + '<p class="muted" style="margin:6px 0 0">De toda la familia junta. No se apunta quién.</p>');
   poner('#datos', h);
@@ -628,7 +728,8 @@ function escuchar() {
   if (!db || !FAM) { $('#estado').textContent = 'sin nube'; return; }
   docRef().onSnapshot(s => {
     const d = s.data() || {};
-    C = { aparatos: arreglar(d.aparatos || {}, d.pc), pc: d.pc || null, nombres: d.nombres || {}, compra: d.compra || {}, tareas: d.tareas || {}, eventos: d.eventos || [], internet: d.internet || {}, suscripciones: d.suscripciones || {}, ultimaOrden: d.ultimaOrden || null, velocidad: d.velocidad || [] };
+    C = { aparatos: arreglar(d.aparatos || {}, d.pc), pc: d.pc || null, nombres: d.nombres || {}, compra: d.compra || {}, tareas: d.tareas || {}, eventos: d.eventos || [], internet: d.internet || {}, suscripciones: d.suscripciones || {}, ultimaOrden: d.ultimaOrden || null, velocidad: d.velocidad || [], resumen: d.resumen || null };
+    respuestaSoy();
     if (ordenPend && C.ultimaOrden && C.ultimaOrden.id === ordenPend) { toast('📺 ' + C.ultimaOrden.texto); ordenPend = null; }
     copia(); pintar();
   },

@@ -34,13 +34,14 @@ El **PC de casa** mira el wifi y escribe en la nube familiar. La app del móvil 
 |---|---|---|
 | `aparatos.<id>` | PC | `id` = sha1(MAC)[:10]. `ip, tipo, icono, sugerido, fabricante, red, encendido, visto`, más `tele{app,texto,volumen,silencio}` y `papel{modelo,estado,toner[],avisos[]}` |
 | `pc` | PC | `visto`, `internetMs` (-1 = sin internet), `tarda`, `copia` (fecha de la última copia), `version` (`VERSION` de casa.py; si falta, la app pide reiniciar el PC) |
-| `nombres.<id>` | móvil | `{nombre, dueno, sala, oculto}` que pone el usuario |
-| `ordenes.<oid>` | móvil | `{aparato, accion, valor?, t ISO}`. Acciones: `pausa, sigue, subir, bajar, volumen, silencio, parar, probar`. El PC la hace y la borra; si tiene más de 2 min, la descarta |
+| `nombres.<id>` | móvil (y PC con la orden `soy`) | `{nombre, dueno, sala, oculto, conf}`; `conf` = `nuestro` o `ajeno` |
+| `ordenes.<oid>` | móvil | `{aparato, accion, valor?, t ISO}`. Acciones: `pausa, sigue, subir, bajar, volumen, silencio, parar, probar, soy` (`soy` lleva `host` y `dueno`). El PC la hace y la borra; si tiene más de 2 min, la descarta |
 | `ultimaOrden` | PC | `{id, texto, t}`: respuesta que el móvil enseña como aviso |
-| `suscripciones.<sid>` | móvil | Web Push: `{endpoint, p256dh, auth, nombre, alta}`. El PC borra las caducadas (404/410) |
+| `suscripciones.<sid>` | móvil | Web Push: `{endpoint, p256dh, auth, nombre, alta, no[], silencio{de,a}}` (`no` = categorías apagadas, ver `CATEGORIAS` en casa.py y `CATS` en index.html). El PC borra las caducadas (404/410) |
 | `eventos[]` | PC | Últimos 60: `{t, ico, texto}` |
 | `internet.cortes[]` | PC | `{desde, hasta, min}` |
 | `velocidad[]` | PC | 90 días: `{t, bajada, subida, ping}` |
+| `resumen` | PC | `{desde, hasta, t, lineas[]}`: domingos desde las 19:00 |
 | `compra.<id>` | móvil | `{id, texto, hecho, t}` |
 | `tareas.<id>` | móvil | `{id, texto, cada (días), ultima 'AAAA-MM-DD'}` |
 
@@ -141,7 +142,11 @@ La app también **lee** otros documentos:
 - **Con las cuentas del usuario (cuando quiera):**
   - Enchufes Xiaomi: encender/apagar y consumo. Con eso: seguridad de la impresora 3D (cortar si gasta raro o se pasa de horas), modo «salgo de casa» y horarios.
   - Tuya, cámaras con imagen y que Alexa hable.
-- **1.7 (19/12/2026):** dueño de cada aparato (`nombres.<id>.dueno`, sin historial de presencia) y tipo `cerradura`: el aparato Ezviz del wifi es la cajita A3 de la cerradura DL01 Pro, no una cámara. Los nombres de red se piden al router por DNS. `casa.py` 1.7 hay que copiarlo al PC si allí sigue la 1.6.
+- **1.7 (19/12/2026):** dueño de cada aparato (`nombres.<id>.dueno`, sin historial de presencia) y tipo `cerradura`: el aparato Ezviz del wifi es la cajita A3 de la cerradura DL01 Pro, no una cámara. Los nombres de red se piden al router por DNS. 
+- **1.8 (19/12/2026):**
+  - Asistente para poner nombres, portada con los grupos plegados, avisos por móvil con horas de silencio y resumen semanal.
+  - Aparatos nuevos: `aparatos.<id>.nuevo` hasta que se diga «Es nuestro» / «No lo conozco». Un `ajeno` que vuelve tras más de 1 h fuera avisa.
+  - «Este móvil es mío»: el navegador da su nombre WebRTC (`uuid.local`) y `buscar_movil()` pregunta por mDNS a cada IP. **Sin comprobar en un iPhone real.** Si falla, se pone el dueño a mano.
 - **Puerta automática (19/12/2026):** quiere incluirla. Falta saber marca y cómo se abre (en marzo habló de un telefonillo Fermax; 2 aparatos Tuya del wifi están sin identificar). Abrirla desde la app debe llevar un PIN aparte, no solo la clave familiar.
 - **Ideas para más adelante:**
   - Home Assistant en un aparato siempre encendido (~100 €) para no depender del PC.
