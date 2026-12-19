@@ -11,7 +11,7 @@ import cast
 
 FAM_ARCHIVO = os.path.join(AQUI, '..', '..', 'Familia', '.clave_familiar_id')   # fuera del repositorio
 NUBE = 'https://firestore.googleapis.com/v1/projects/familia-diaz-gonzalez/databases/(default)/documents/familias/%s/appdata/mi-casa'
-VERSION = '1.6'   # la app la mira para saber si el PC usa ya el programa nuevo
+VERSION = '1.7'   # la app la mira para saber si el PC usa ya el programa nuevo
 REGISTRO = os.path.join(AQUI, 'casa.log')
 OUI = os.path.join(AQUI, 'fabricantes.json')   # prefijo MAC → fabricante (lista pública del IEEE, se baja sola)
 ARGS = sys.argv[1:]
@@ -89,9 +89,28 @@ def abiertos(ip):
         except OSError: pass
     return r
 
-def nombre_red(ip):
-    try: return socket.gethostbyaddr(ip)[0].split('.')[0]
-    except OSError: return ''
+def preguntar_router(ip, router):
+    """El nombre que el aparato le dio al router (DNS inverso a mano: Windows descarta los que llevan paréntesis, como la cerradura)."""
+    nom = b''.join(bytes([len(x)]) + x.encode() for x in ip.split('.')[::-1] + ['in-addr', 'arpa']) + b'\0'
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(1.5)
+        s.sendto(b'\x00\x07\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00' + nom + b'\x00\x0c\x00\x01', (router, 53)); r = s.recv(1024)
+    if r[:2] != b'\x00\x07' or r[6:8] == b'\0\0': return ''
+    i = 12 + len(nom) + 4
+    if r[i] >= 192: i += 2
+    else: i = r.index(b'\0', i) + 1
+    i += 10
+    if r[i] >= 192: i = (r[i] & 63) << 8 | r[i + 1]
+    return r[i + 1:i + 1 + r[i]].decode('utf-8', 'replace')
+
+def nombre_red(ip, router=None):
+    n = ''
+    try: n = socket.gethostbyaddr(ip)[0].split('.')[0]
+    except OSError: pass
+    if not n and router:
+        try: n = preguntar_router(ip, router)
+        except (OSError, IndexError, ValueError): pass
+    return re.sub(r'[^\w .-]+', ' ', n).strip()[:40]
 
 def clasificar(ip, mac, fab, host, pts, router):
     """(tipo, icono, nombre sugerido)"""
@@ -100,6 +119,7 @@ def clasificar(ip, mac, fab, host, pts, router):
     if 18088 in pts: return '3d', '🧊', 'Impresora 3D Anycubic'
     if 'cuco-plug' in h or 'plug' in h: return 'enchufe', '🔌', 'Enchufe Xiaomi'
     if 'camera' in h or 'chuangmi' in h or 'imilab' in f: return 'camara', '📷', 'Cámara Xiaomi'
+    if 'ezviz' in h and h.startswith('a3'): return 'cerradura', '🚪', 'Cerradura de la puerta'   # A3 = la cajita wifi de la cerradura DL01
     if 'ezviz' in f: return 'camara', '📷', 'Cámara Ezviz'
     if 'hp inc' in f or 'hewlett' in f or (631 in pts and 9100 in pts): return 'impresora', '🖨️', 'Impresora HP'
     if 8009 in pts and 'google' in f: return 'tele', '📺', 'Chromecast'
@@ -110,7 +130,10 @@ def clasificar(ip, mac, fab, host, pts, router):
     if 'sony interactive' in f: return 'consola', '🎮', 'PlayStation'
     if 'nintendo' in f: return 'consola', '🎮', 'Nintendo Switch'
     if 'xiaomi' in f and 80 in pts: return 'red', '📶', 'Repetidor wifi Xiaomi'
-    if int(mac.split(':')[0], 16) & 2: return 'movil', '📱', 'Móvil, tablet u ordenador'
+    if int(mac.split(':')[0], 16) & 2 or 'iphone' in h or 'ipad' in h:   # el nombre que da el propio aparato, si lo da
+        if 'ipad' in h: return 'movil', '📱', 'iPad'
+        if 'iphone' in h: return 'movil', '📱', 'iPhone'
+        return 'movil', '📱', host if re.search('[a-z]{3}', h) else 'Móvil, tablet u ordenador'
     if 'xiaomi' in f: return 'inteligente', '💡', 'Aparato Xiaomi'
     return 'otro', '❔', fab.split(',')[0][:30] or 'Aparato desconocido'
 
@@ -145,7 +168,7 @@ def vuelta(previos):
     arp.pop(yo, None)
     with cf.ThreadPoolExecutor(32) as ex:
         pts = dict(zip(arp, ex.map(abiertos, arp)))
-        hosts = dict(zip(arp, ex.map(nombre_red, arp)))
+        hosts = dict(zip(arp, ex.map(lambda ip: nombre_red(ip, router), arp)))
     ahora = time.strftime('%Y-%m-%dT%H:%M:%S')
     aparatos = {}
     for ip, mac in arp.items():
@@ -259,7 +282,11 @@ def avisar(doc, titulo, texto, url='./', etiqueta=None, solo=None):
 
 CAM_VUELTAS = 5   # unos 10 min sin verse. Con 2 vueltas casi todo eran falsas alarmas (19/12/2026)
 IMP3D = 'https://elguaro433.github.io/impresora-3d/'
-def nombre(doc, k, a): return ((doc.get('nombres') or {}).get(k) or {}).get('nombre') or a.get('sugerido', 'Aparato')
+def nombre(doc, k, a):
+    n = (doc.get('nombres') or {}).get(k) or {}
+    base = a.get('sugerido', 'Aparato')
+    if base.startswith('Móvil, tablet'): base = 'Aparato'
+    return n.get('nombre') or (base + ' de ' + n['dueno'] if n.get('dueno') else a.get('sugerido', 'Aparato'))
 
 def revisar_eventos(d, doc, est):
     """Compara con la vuelta anterior y devuelve los eventos nuevos [(icono, texto, titulo_push, url)]."""
@@ -283,15 +310,16 @@ def revisar_eventos(d, doc, est):
     # Cámaras: avisar si llevan CAM_VUELTAS sin verse, y cuando vuelven
     caidas = est.setdefault('camaras', {})
     for k, a in A.items():
-        if a.get('tipo') != 'camara': continue
+        if a.get('tipo') not in ('camara', 'cerradura'): continue
         n = nombre(doc, k, a)
+        ico, que = ('🚪', 'Cerradura') if a['tipo'] == 'cerradura' else ('📷', 'Cámara')
         if not a.get('encendido'):
             if not gracia: caidas[k] = caidas.get(k, 0) + 1
             a['caida'] = caidas.get(k, 0) >= CAM_VUELTAS
-            if caidas.get(k) == CAM_VUELTAS and not gracia: ev.append(('📷', '%s se ha desconectado.' % n, 'Cámara desconectada', './'))
+            if caidas.get(k) == CAM_VUELTAS and not gracia: ev.append((ico, '%s se ha desconectado.' % n, que + ' desconectada', './'))
         else:
             a['caida'] = False
-            if caidas.get(k, 0) >= CAM_VUELTAS: ev.append(('📷', '%s vuelve a funcionar.' % n, 'Cámara conectada otra vez', './'))
+            if caidas.get(k, 0) >= CAM_VUELTAS: ev.append((ico, '%s vuelve a funcionar.' % n, que + ' conectada otra vez', './'))
             caidas[k] = 0
     # Internet: apuntar cortes y avisar cuando vuelve
     ms = d['pc']['internetMs']
@@ -425,7 +453,7 @@ def completar(aparatos, doc):
     for k, a in (doc.get('aparatos') or {}).items():
         if k not in aparatos and isinstance(a, dict): aparatos[k] = {x: y for x, y in dict(a, encendido=False).items() if x not in ('tele', 'papel')}
     limite, nombres = time.strftime('%Y-%m-%dT%H:%M:%S', time.localtime(time.time() - 30 * 86400)), doc.get('nombres') or {}
-    for k in [k for k, a in aparatos.items() if not a.get('encendido') and a.get('tipo') in ('movil', 'otro') and not (nombres.get(k) or {}).get('nombre') and (a.get('visto') or '9') < limite]: del aparatos[k]
+    for k in [k for k, a in aparatos.items() if not a.get('encendido') and a.get('tipo') in ('movil', 'otro') and not (nombres.get(k) or {}).get('nombre') and not (nombres.get(k) or {}).get('dueno') and (a.get('visto') or '9') < limite]: del aparatos[k]
 
 ULTIMO_DOC = {}
 DATOS_HOY = cargar_datos()

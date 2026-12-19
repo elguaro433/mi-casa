@@ -1,5 +1,5 @@
 // Service worker "red primero": con internet carga siempre la versión publicada; sin internet, la última copia.
-const CACHE = 'micasa-7';
+const CACHE = 'micasa-8';
 const BASICOS = ['./', './index.html', './manifest.json', './icon-180.png', './icon-192.png', './icon-512.png'];
 const HOSTS = [self.location.origin, 'https://www.gstatic.com'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(BASICOS)).catch(() => {})); });
