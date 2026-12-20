@@ -16,7 +16,11 @@ ESTADO = os.path.join(AQUI, 'musica_estado.json')          # fuera de git: qué 
 with open(os.path.join(AQUI, '.nube_musica_id'), encoding='ascii') as _f: _ID = _f.read().strip()
 if not re.fullmatch(r'[0-9a-f]{64}', _ID): raise ValueError('.nube_musica_id no vale')
 NUBE = 'https://firestore.googleapis.com/v1/projects/familia-diaz-gonzalez/databases/(default)/documents/familias/' + _ID + '/appdata/'
-PERSONAS = ('emmanuel', 'elibel')
+PERSONAS = ('emmanuel', 'elibel', 'emiliano', 'alejandro')
+# Los niños: nada explícito, ni títulos feos, ni avisos por la noche. (La app vuelve a filtrar los vídeos con su propia lista.)
+NINOS = ('emiliano', 'alejandro')
+FEAS = re.compile(r'\b(sexo|sexy|sex|xxx|porno?|twerk\w*|perreo|bellaqu\w*|putas?|puto|putaria|mierda|fuck\w*|shit|bitch\w*|nigga|verga|culo|cabron\w*|pendej\w*|drogas?|weed|marihuana|gore|buceta|caralho|safad\w*|novinh\w*|explicit\w*)\b')
+def hora_buena(yo): return yo not in NINOS or 10 <= time.localtime().tm_hour < 20
 # La ruta de la nube la puede escribir cualquiera: solo se manda a los servicios de avisos de verdad.
 SERVICIOS = re.compile(r'^https://([a-z0-9-]+\.)*(push\.apple\.com|fcm\.googleapis\.com|push\.services\.mozilla\.com|notify\.windows\.com)/', re.I)
 CADA, DE, A, DIAS = 8 * 3600, 10, 22, 10                    # cada cuánto se mira, entre qué horas y cuántos días cuenta como nuevo
@@ -79,7 +83,7 @@ def id_cantante(nombre, est):
     ids[k] = {'id': r[0]['artistId'] if r else 0, 't': time.time()}
     return ids[k]['id']
 def lanzamientos(aid):
-    """Discos y canciones ya publicados de ese cantante: [(id, título, cantante, fecha, canciones)]"""
+    """Discos y canciones ya publicados de ese cantante: [(id, título, cantante, fecha, canciones, apto para niños)]"""
     d = apple('https://itunes.apple.com/lookup?id=%d&entity=album&sort=recent&limit=12&country=es' % aid)
     out = []
     for x in d.get('results', []):
@@ -87,19 +91,29 @@ def lanzamientos(aid):
         try: f = time.mktime(time.strptime(x['releaseDate'][:10], '%Y-%m-%d'))
         except ValueError: continue
         if f > time.time(): continue                            # anunciado pero aún sin salir: ya se avisará ese día
-        out.append((x['collectionId'], titulo_limpio(x.get('collectionName')), x.get('artistName', ''), f, int(x.get('trackCount') or 1)))
+        out.append((x['collectionId'], titulo_limpio(x.get('collectionName')), x.get('artistName', ''), f, int(x.get('trackCount') or 1),
+                    x.get('collectionExplicitness') == 'notExplicit' and not FEAS.search(norm(x.get('collectionName')))))
     return out
 
 # ── YouTube: últimos vídeos de los canales de los cantantes. Usa el canal público de noticias (RSS) de YouTube: sin cuenta ni clave ──
 PIPED = ('https://api.piped.private.coffee', 'https://pipedapi.ducks.party')          # solo para saber cuál es el canal (una vez cada 60 días)
+def _por_curl(url):
+    """El Python de Windows no se fía de algunos certificados que Windows sí conoce: se pide con el curl de Windows."""
+    import subprocess
+    r = subprocess.run(['curl', '-sS', '-f', '-m', '20', '-A', 'Mozilla/5.0 (casa)', url], capture_output=True, timeout=30,
+                       creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    if r.returncode: raise OSError('curl %d %s' % (r.returncode, r.stderr.decode('utf-8', 'ignore').strip()[:90]))
+    return json.loads(r.stdout)
 def canal_youtube(nombre, est):
     g = est.setdefault('canales', {}).get(norm(nombre))
     if g and time.time() - g['t'] < (60 if g['id'] else 5) * 86400: return g['id']
-    lista = None
-    for h in PIPED:
-        try: lista = _pide(h + '/search?q=%s&filter=channels' % urllib.parse.quote(nombre)).get('items', []); break
-        except Exception: continue
-    if lista is None: raise OSError('los buscadores de canales no contestan')
+    lista, mal = None, []
+    for como in (_pide, _por_curl):
+        for h in PIPED:
+            try: lista = como(h + '/search?q=%s&filter=channels' % urllib.parse.quote(nombre)).get('items', []); break
+            except Exception as ex: mal.append(str(ex)[:110])
+        if lista is not None: break
+    if lista is None: raise OSError('los buscadores de canales no contestan: ' + ' / '.join(dict.fromkeys(mal)))
     k, mejor = norm(nombre), {}
     for x in lista:
         n, m = norm(x.get('name')), re.search(r'/channel/(UC[\w-]{22})', str(x.get('url', '')))
@@ -121,21 +135,25 @@ def videos(canal):
     return out
 def youtube(gente, est, log):
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    de = {}
+    de, mal = {}, []
     for nombre in {norm(c): c for ap in gente.values() for p in ap.values() if p['k'] for c in p['cantantes']}.values():
         try:
             canal = canal_youtube(nombre, est)
-            if canal: de[norm(nombre)] = [dict(v, c=nombre) for v in videos(canal) if time.time() - v['f'] < 60 * 86400][:3]; time.sleep(1)
-        except Exception as ex: log('Mi Música, YouTube: no pude mirar a %s (%r)' % (nombre, ex))
+            if canal: de[norm(nombre)] = [dict(v, c=nombre) for v in videos(canal)]; time.sleep(1)
+        except Exception as ex: mal.append((nombre, str(ex)[:420]))
+    if mal and est.get('ytMal') != mal[0][1]: log('Mi Música, YouTube: no pude mirar a %s (%s)' % (', '.join(n for n, _ in mal), mal[0][1]))
+    est['ytMal'] = mal[0][1] if mal else ''
     for yo, ap in gente.items():
         for mid, p in ap.items():
             if not p['k']: continue
-            l = sorted((v for c in dict.fromkeys(norm(c) for c in p['cantantes']) for v in de.get(c, [])), key=lambda v: -v['f'])[:18]
+            dias, cada, total = (240, 10, 50) if yo in NINOS else (60, 3, 18)      # a los niños van más: la app les quita los que no pasan el filtro
+            l = sorted((v for c in dict.fromkeys(norm(c) for c in p['cantantes']) for v in [w for w in de.get(c, []) if time.time() - w['f'] < dias * 86400][:cada]), key=lambda v: -v['f'])[:total]
             t = json.dumps(l, ensure_ascii=False); h = hashlib.sha1((t + p['k']).encode()).hexdigest()
             if not l or est.setdefault('ytDicho', {}).get(mid) == h: continue
             iv = os.urandom(12); dato = base64.b64encode(iv).decode() + '.' + base64.b64encode(AESGCM(base64.b64decode(p['k'])).encrypt(iv, t.encode(), None)).decode()
             _pide(NUBE + 'musica-youtube-%s?updateMask.fieldPaths=%s' % (yo, urllib.parse.quote(mid)), 'PATCH', {'fields': {mid: {'stringValue': dato}}})
-            est['ytDicho'][mid] = h
+            est['ytDicho'][mid] = h; log('Mi Música, YouTube: %d vídeos para %s' % (len(l), yo.title()))
+    if mal: est['ytT'] = time.time() - 2 * 3600 + 900           # lo que falló se vuelve a mirar en un cuarto de hora
 
 # ── Memoria ──
 def cargar():
@@ -191,22 +209,24 @@ def revisar(gente, est, log, solo_recien_seguidos=False):
             continue
         primera = k not in vistos                                # cantante recién seguido: lo que ya había no es novedad
         ya = vistos.setdefault(k, [])
-        for cid, tit, de, f, n in l:
+        feos = {norm(x[1]) for x in l if not x[5]}                # si hay versión explícita, la limpia tampoco va a los niños
+        for cid, tit, de, f, n, apto in l:
             if cid in ya: continue
             ya.append(cid)
-            if not primera and time.time() - f < DIAS * 86400: nuevos.setdefault(k, []).append((nombre, tit, de, n))
+            if not primera and time.time() - f < DIAS * 86400: nuevos.setdefault(k, []).append((nombre, tit, de, n, apto and norm(tit) not in feos))
         del ya[:-80]
     if solo_recien_seguidos: return True
     for yo, ap in gente.items():
         mios, dicho = [], est.setdefault('dicho', {}).setdefault(yo, [])
         for k in dict.fromkeys(norm(c) for p in ap.values() for c in p['cantantes']):
             for x in nuevos.get(k, []):
+                if yo in NINOS and not x[4]: continue
                 h = norm(x[1] + ' ' + x[2])                      # el mismo disco sale a veces dos veces (normal y explícito)
-                if h not in dicho: dicho.append(h); mios.append(x)
+                if h not in dicho: dicho.append(h); mios.append(x[:4])
         del dicho[:-200]
         if mios:
             t, x, u = mensaje(yo, mios); log('Mi Música → %s: %s %s' % (yo.title(), t, x))
-            if mandar(yo, ap, t, x, u, 'novedades', log) == 0 and ap: est.setdefault('pendiente', {})[yo] = [t, x, u, time.time()]
+            if (not hora_buena(yo) or mandar(yo, ap, t, x, u, 'novedades', log) == 0) and ap: est.setdefault('pendiente', {})[yo] = [t, x, u, time.time()]
         if ap: contar_a_la_app(yo, revision=time.time(), nuevos=len(mios))
     return True
 
@@ -230,12 +250,12 @@ def una_vuelta(est, log):
                     log('Mi Música: aviso de prueba a %s (%s)' % (yo.title(), 'entregado' if ok else 'no salió')); contar_a_la_app(yo, prueba=t, pruebaOk=ok)
         if ap: gente[yo] = ap
         pe = est.get('pendiente', {}).get(yo)                    # una novedad que no salió por falta de internet
-        if pe and ap:
+        if pe and ap and hora_buena(yo):
             if time.time() - pe[3] > 2 * 86400 or mandar(yo, ap, pe[0], pe[1], pe[2], 'novedades', log): del est['pendiente'][yo]
     if not gente: return
     quien = sorted(m + p['k'] + '|'.join(p['cantantes']) for ap in gente.values() for m, p in ap.items() if p['k'])
-    if quien and (time.time() - est.get('ytT', 0) >= 2 * 3600 or est.get('ytQuien') != hashlib.sha1(repr(quien).encode()).hexdigest()):
-        est['ytT'], est['ytQuien'] = time.time(), hashlib.sha1(repr(quien).encode()).hexdigest()
+    if quien and (time.time() - est.get('ytT', 0) >= 2 * 3600 or est.get('ytQuien') != hashlib.sha1(('2' + repr(quien)).encode()).hexdigest()):
+        est['ytT'], est['ytQuien'] = time.time(), hashlib.sha1(('2' + repr(quien)).encode()).hexdigest()
         try: youtube(gente, est, log)
         except Exception as ex: log('Mi Música, YouTube: %r' % ex)
     if time.time() < est.get('espera', 0): return
