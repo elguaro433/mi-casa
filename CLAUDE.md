@@ -64,6 +64,7 @@ La app también **lee** otros documentos:
 | `casa.py` | Programa del PC. `python casa.py prueba` = mira sin subir; `una` = mira y sube; sin argumentos = bucle infinito (mutex `MiCasa_vigilante`) |
 | `cast.py` | Chromecast / teles con Cast: `estado(ip)` y `ordenar(ip, accion, valor)` (Cast v2 por TLS 8009, protobuf a mano) |
 | `push.py` | Web Push (RFC 8291 aes128gcm + VAPID ES256) con `cryptography`. Clave privada en `.vapid.pem` (**fuera de git; si se pierde, hay que reactivar los avisos en cada móvil**). La pública está en `index.html` (`VAPID`) |
+| `musica.py` | **Avisos de canciones nuevas de Mi Música** (desde el 20/12/2026). Lo arranca `casa.py` en un hilo aparte: si falla, Mi Casa sigue igual. Lee `appdata/musica-avisos-<persona>` (en la carpeta de siempre de Mi Música, **no** en la de `.clave_familiar_id`), cifrado con la llave de `Familia\.informes_clave_privada.pem`; mira los lanzamientos en Apple cada 8 h de 10:00 a 22:00 y avisa con `push.py`. `python musica.py prueba` = enseña quién está apuntado, sin mandar nada. También mira cada 2 h los últimos vídeos de los canales de YouTube de esos cantantes (RSS oficial, sin cuenta) y los deja cifrados para cada móvil en `appdata/musica-youtube-<persona>` (estante «Nuevo en YouTube», app 2.36). Memoria: `musica_estado.json`; el id de la carpeta de Mi Música: `.nube_musica_id` (los dos fuera de git) |
 | `Vigilar casa.vbs` | Lanza `casa.py` sin ventana (lo normal es que lo lance la tarea, ver abajo) |
 | Archivos fuera de git | `casa.log` (registro, se recorta solo), `estado_local.json` (qué avisos ya se mandaron, aparatos conocidos, cortes), `fabricantes.json` (lista OUI del IEEE; se descarga con User-Agent, sin él da 418) |
 
@@ -82,7 +83,7 @@ La app también **lee** otros documentos:
 5. Una vez al día desde las 10:00: **velocidad** (Cloudflare, 50 MB de bajada y 10 MB de subida). Ojo: si la VPN Outline está encendida, mide la VPN.
 6. Una vez por semana: **copia de seguridad** de todos los `appdata` (menos `backup-*`) en `C:\Users\hpint\Desktop\Proyectos\Familia\copias_nube\AAAA-MM-DD\`. Se guardan las 12 últimas.
 7. Además, en un hilo aparte, cada 15 s mira `ordenes` y las cumple.
-8. Si cambian `casa.py`, `cast.py` o `push.py`, el programa se reinicia solo en menos de 1 min (desde el 19/12/2026).
+8. Si cambian `casa.py`, `cast.py`, `push.py` o `musica.py`, el programa se reinicia solo en menos de 1 min (desde el 19/12/2026).
 
 ## Arranque en el PC
 - La tarea de Windows **«Impresora3D - envios»** se ejecuta al iniciar sesión y **cada 30 min**. Ejecuta `..\Impresora3D\Vigilar envios.vbs`, que lanza tres programas:

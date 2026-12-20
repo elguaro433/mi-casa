@@ -619,8 +619,11 @@ if __name__ == '__main__':
             except Exception as ex: log('Error en las órdenes: %r' % ex)
             time.sleep(15)
     threading.Thread(target=ordenes, daemon=True).start()
+    try:   # avisos de canciones nuevas de Mi Música, en su propio hilo (20/12/2026): si falla, la casa sigue igual
+        import musica; threading.Thread(target=musica.bucle, args=(log,), daemon=True).start()
+    except Exception as ex: log('Mi Música sin avisos: %r' % ex)
 
-    MIOS = [os.path.join(AQUI, x) for x in ('casa.py', 'cast.py', 'push.py')]
+    MIOS = [x for x in (os.path.join(AQUI, y) for y in ('casa.py', 'cast.py', 'push.py', 'musica.py')) if os.path.exists(x)]
     def fechas(): return [os.path.getmtime(x) for x in MIOS]
     version = fechas()
     while True:

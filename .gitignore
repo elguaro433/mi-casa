@@ -5,3 +5,5 @@ _prueba*
 .vapid.pem
 estado_local.json
 estadisticas.json*
+musica_estado.json*
+.nube_musica_id
